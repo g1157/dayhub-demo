@@ -134,7 +134,6 @@ object MarkdownComposer {
                     appendLine("- $goal")
                 }
             }
-            appendLine("- Daily Note: ${context.goals.dailyNote.ifBlank { "N/A" }}")
             appendLine()
 
             appendLine("## Focus Score")

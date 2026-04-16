@@ -15,6 +15,17 @@ object Defaults {
     const val MaimemoRecordLimit = 300
     const val MaimemoFocusLimit = 8
     const val MaimemoEnrichLimit = 8
+    val InsightBlockOrder = listOf(
+        "aiOverview",
+        "aiStream",
+        "aiAnalysis",
+        "usage",
+        "sleep",
+        "bilibili",
+        "learning",
+        "sync",
+        "issues",
+    )
     const val PromptTemplate = """
 You are a strict personal behavior auditor. Analyze the user's day from the perspective of "what am I actually doing?"
 Return JSON only with this exact schema:
@@ -45,7 +56,7 @@ Rules:
 - Analyze phone usage primarily from usageToday.hourlyBuckets and usageWeek.days.
 - Explicitly call out which hours were focused, fragmented, reopened frequently, or late-night.
 - Use launch counts as context-switching evidence.
-- Incorporate goals and dailyNote when explaining "what am I doing" and goal alignment.
+- Incorporate goals and active principles when explaining "what am I doing" and goal alignment.
 - Compare today with the recent 7-day pattern before giving tomorrow's plan.
 - Readwise and Maimemo are learning evidence and should be connected to behavior.
 - Tomorrow plan should be concrete and actionable.
@@ -92,7 +103,8 @@ data class AppSettings(
     val shortTermGoal: String = "",
     val midTermGoal: String = "",
     val longTermGoal: String = "",
-    val dailyNote: String = "",
+    val insightBlockOrder: List<String> = Defaults.InsightBlockOrder,
+    val hiddenInsightBlocks: Set<String> = emptySet(),
     val syncIntervalHours: Int = 6,
     val periodicSyncEnabled: Boolean = true,
     val retentionDays: Int = 3,
@@ -123,7 +135,6 @@ data class AppSettings(
     fun goalContext(goalEntries: List<String> = emptyList()): GoalContext {
         return GoalContext(
             entries = goalEntries.map { it.trim() }.filter { it.isNotBlank() },
-            dailyNote = dailyNote.trim(),
         )
     }
 }

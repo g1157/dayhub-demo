@@ -5,7 +5,6 @@ import kotlinx.serialization.Serializable
 @Serializable
 data class GoalContext(
     val entries: List<String> = emptyList(),
-    val dailyNote: String = "",
 )
 
 @Serializable

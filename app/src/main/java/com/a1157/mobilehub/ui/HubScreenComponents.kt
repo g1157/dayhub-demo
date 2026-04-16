@@ -364,7 +364,8 @@ internal data class SettingsForm(
     val shortTermGoal: String,
     val midTermGoal: String,
     val longTermGoal: String,
-    val dailyNote: String,
+    val insightBlockOrder: List<String>,
+    val hiddenInsightBlocks: Set<String>,
     val syncIntervalHours: String,
     val periodicSyncEnabled: Boolean,
     val retentionDays: String,
@@ -374,6 +375,10 @@ internal data class SettingsForm(
     val bilibiliSessdata: String,
 ) {
     fun toSettings(): AppSettings {
+        val normalizedInsightOrder = (insightBlockOrder.filter { it in Defaults.InsightBlockOrder } + Defaults.InsightBlockOrder)
+            .distinct()
+        val normalizedHiddenBlocks = hiddenInsightBlocks.filter { it in Defaults.InsightBlockOrder }.toSet()
+
         return AppSettings(
             readwiseToken = readwiseToken.trim(),
             readwiseWindowDays = readwiseWindowDays.toIntOrNull() ?: Defaults.ReadwiseWindowDays,
@@ -403,7 +408,8 @@ internal data class SettingsForm(
             shortTermGoal = shortTermGoal.trim(),
             midTermGoal = midTermGoal.trim(),
             longTermGoal = longTermGoal.trim(),
-            dailyNote = dailyNote,
+            insightBlockOrder = normalizedInsightOrder,
+            hiddenInsightBlocks = normalizedHiddenBlocks,
             syncIntervalHours = syncIntervalHours.toIntOrNull() ?: 6,
             periodicSyncEnabled = periodicSyncEnabled,
             retentionDays = retentionDays.toIntOrNull() ?: 3,
@@ -445,7 +451,8 @@ internal data class SettingsForm(
                 shortTermGoal = settings.shortTermGoal,
                 midTermGoal = settings.midTermGoal,
                 longTermGoal = settings.longTermGoal,
-                dailyNote = settings.dailyNote,
+                insightBlockOrder = (settings.insightBlockOrder.filter { it in Defaults.InsightBlockOrder } + Defaults.InsightBlockOrder).distinct(),
+                hiddenInsightBlocks = settings.hiddenInsightBlocks.filter { it in Defaults.InsightBlockOrder }.toSet(),
                 syncIntervalHours = settings.syncIntervalHours.toString(),
                 periodicSyncEnabled = settings.periodicSyncEnabled,
                 retentionDays = settings.retentionDays.toString(),
