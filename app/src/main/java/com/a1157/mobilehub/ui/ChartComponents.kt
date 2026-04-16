@@ -33,6 +33,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.a1157.mobilehub.core.AppUsageEntry
 import com.a1157.mobilehub.core.HourlyAppUsageEntry
+import com.a1157.mobilehub.core.ScreenEvent
 import com.a1157.mobilehub.core.UsageHourBucket
 import com.a1157.mobilehub.core.UsageSnapshot
 
@@ -111,10 +112,10 @@ internal fun AppTimelineChart(
                 val x = bucket.hourOfDay * columnWidth
                 var yOffset = chartHeight
 
-                bucket.topEntries.forEach { entry ->
+                bucket.topEntries.forEach entryLoop@ { entry ->
                     val minutes = entry.foregroundTimeMs / 60_000f
                     val blockHeight = (minutes / maxMinutes) * chartHeight
-                    if (blockHeight < 1f) return@forEach
+                    if (blockHeight < 1f) return@entryLoop
 
                     val isTarget = selectedPackage == null || entry.packageName == selectedPackage
                     val baseColor = appColorMap[entry.packageName] ?: Color.Gray.copy(alpha = 0.4f)
@@ -376,9 +377,21 @@ internal data class SleepInference(
     val sleepStartHour: Int,
     val sleepEndHour: Int,
     val durationHours: Int,
+    val sleepStartMinute: Int = 0,
+    val sleepEndMinute: Int = 0,
+    val durationMinutes: Int = durationHours * 60,
+    val interruptions: Int = 0,
     val beforeSleepApps: List<HourlyAppUsageEntry>,
     val afterWakeApps: List<HourlyAppUsageEntry>,
 )
+
+private data class ActivePeriod(
+    val startMs: Long,
+    val endMs: Long,
+    val packageName: String?,
+) {
+    val durationMs: Long get() = endMs - startMs
+}
 
 /**
  * Infer sleep period from hourly usage buckets.
@@ -406,9 +419,19 @@ private fun isAlarmApp(packageName: String): Boolean {
 
 internal fun inferSleep(
     buckets: List<UsageHourBucket>,
+    screenEvents: List<ScreenEvent>? = null,
     quietThresholdMs: Long = 120_000L,
+    interruptionToleranceMs: Long = 5 * 60_000L,
 ): SleepInference? {
-    // Build per-hour usage excluding alarm/clock apps
+    val hourly = inferSleepHourly(buckets, quietThresholdMs) ?: return null
+    if (screenEvents.isNullOrEmpty()) return hourly
+    return refineSleepWithEvents(hourly, screenEvents, interruptionToleranceMs, buckets)
+}
+
+private fun inferSleepHourly(
+    buckets: List<UsageHourBucket>,
+    quietThresholdMs: Long,
+): SleepInference? {
     val usage = LongArray(24)
     buckets.forEach { bucket ->
         val nonAlarmMs = bucket.topEntries
@@ -419,7 +442,6 @@ internal fun inferSleep(
 
     val quiet = BooleanArray(24) { usage[it] < quietThresholdMs }
 
-    // Find longest consecutive quiet run allowing wrap-around (double the array)
     var bestStart = -1
     var bestLen = 0
     var runStart = -1
@@ -441,7 +463,6 @@ internal fun inferSleep(
 
     val startHour = bestStart % 24
     val endHour = (bestStart + bestLen) % 24
-
     val beforeHour = (startHour - 1 + 24) % 24
     val beforeApps = buckets.find { it.hourOfDay == beforeHour }?.topEntries ?: emptyList()
     val afterApps = buckets.find { it.hourOfDay == endHour }?.topEntries ?: emptyList()
@@ -450,9 +471,114 @@ internal fun inferSleep(
         sleepStartHour = startHour,
         sleepEndHour = endHour,
         durationHours = bestLen,
+        sleepStartMinute = 0,
+        sleepEndMinute = 0,
+        durationMinutes = bestLen * 60,
+        interruptions = 0,
         beforeSleepApps = beforeApps,
         afterWakeApps = afterApps,
     )
+}
+
+private fun refineSleepWithEvents(
+    hourly: SleepInference,
+    events: List<ScreenEvent>,
+    toleranceMs: Long,
+    buckets: List<UsageHourBucket>,
+): SleepInference {
+    val activePeriods = buildActivePeriods(events)
+    if (activePeriods.isEmpty()) return hourly
+
+    val zone = java.time.ZoneId.of("Asia/Shanghai")
+    val now = java.time.ZonedDateTime.now(zone)
+    val anchorDate = now.toLocalDate()
+    val startDateTime = resolveSleepDateTime(anchorDate, hourly.sleepStartHour, hourly.sleepEndHour, isEnd = false)
+    val endDateTime = resolveSleepDateTime(anchorDate, hourly.sleepStartHour, hourly.sleepEndHour, isEnd = true)
+
+    val sleepWindowStart = startDateTime.minusHours(1).toInstant().toEpochMilli()
+    val sleepWindowEnd = startDateTime.plusHours(1).toInstant().toEpochMilli()
+    val wakeWindowStart = endDateTime.minusHours(1).toInstant().toEpochMilli()
+    val wakeWindowEnd = endDateTime.plusHours(1).toInstant().toEpochMilli()
+
+    val significantPeriods = activePeriods.filter { it.durationMs > toleranceMs }
+    val lastSignificantActivity = significantPeriods
+        .filter { it.endMs in sleepWindowStart..sleepWindowEnd }
+        .maxByOrNull { it.endMs }
+    val firstSignificantActivity = significantPeriods
+        .filter { it.startMs in wakeWindowStart..wakeWindowEnd }
+        .minByOrNull { it.startMs }
+
+    val exactSleepStart = lastSignificantActivity?.endMs ?: startDateTime.toInstant().toEpochMilli()
+    val exactSleepEnd = firstSignificantActivity?.startMs ?: endDateTime.toInstant().toEpochMilli()
+
+    val sleepTime = java.time.Instant.ofEpochMilli(exactSleepStart).atZone(zone).toLocalTime()
+    val wakeTime = java.time.Instant.ofEpochMilli(exactSleepEnd).atZone(zone).toLocalTime()
+
+    val interruptions = activePeriods.count {
+        it.startMs >= exactSleepStart &&
+            it.endMs <= exactSleepEnd &&
+            it.durationMs in 1..toleranceMs
+    }
+
+    val exactDurationMinutes = ((exactSleepEnd - exactSleepStart) / 60_000L).toInt().coerceAtLeast(1)
+    val beforeHour = sleepTime.hour
+    val afterHour = wakeTime.hour
+
+    return hourly.copy(
+        sleepStartHour = sleepTime.hour,
+        sleepStartMinute = sleepTime.minute,
+        sleepEndHour = wakeTime.hour,
+        sleepEndMinute = wakeTime.minute,
+        durationHours = exactDurationMinutes / 60,
+        durationMinutes = exactDurationMinutes,
+        interruptions = interruptions,
+        beforeSleepApps = buckets.find { it.hourOfDay == beforeHour }?.topEntries ?: hourly.beforeSleepApps,
+        afterWakeApps = buckets.find { it.hourOfDay == afterHour }?.topEntries ?: hourly.afterWakeApps,
+    )
+}
+
+private fun buildActivePeriods(events: List<ScreenEvent>): List<ActivePeriod> {
+    if (events.isEmpty()) return emptyList()
+    val periods = mutableListOf<ActivePeriod>()
+    var activeStart: ScreenEvent? = null
+
+    events.sortedBy { it.timestampMs }.forEach { event ->
+        if (event.isScreenOn) {
+            if (activeStart == null) activeStart = event
+        } else {
+            val start = activeStart
+            if (start != null && event.timestampMs > start.timestampMs) {
+                periods.add(
+                    ActivePeriod(
+                        startMs = start.timestampMs,
+                        endMs = event.timestampMs,
+                        packageName = start.packageName,
+                    ),
+                )
+            }
+            activeStart = null
+        }
+    }
+
+    return periods
+}
+
+private fun resolveSleepDateTime(
+    anchorDate: java.time.LocalDate,
+    startHour: Int,
+    endHour: Int,
+    isEnd: Boolean,
+): java.time.ZonedDateTime {
+    val zone = java.time.ZoneId.of("Asia/Shanghai")
+    val wrapsMidnight = startHour > endHour || (startHour == endHour && isEnd)
+    val date = when {
+        !isEnd && startHour >= 12 -> anchorDate.minusDays(1)
+        !isEnd -> anchorDate
+        wrapsMidnight -> anchorDate
+        else -> anchorDate
+    }
+    val hour = if (isEnd) endHour else startHour
+    return date.atTime(hour, 0).atZone(zone)
 }
 
 /**
@@ -473,18 +599,32 @@ internal fun SleepCard(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text("睡眠", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.secondary)
-
+        Text("用机推测睡眠", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.secondary)
         Text(
-            text = "约 ${sleep.durationHours}h",
+            text = "基于手机静默时段推算，非真实睡眠监测",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        val hours = sleep.durationMinutes / 60
+        val minutes = sleep.durationMinutes % 60
+        Text(
+            text = if (minutes > 0) "${hours}h ${minutes}m" else "${hours}h",
             style = MaterialTheme.typography.headlineLarge,
             fontWeight = FontWeight.Bold,
         )
         Text(
-            text = "${"%02d".format(sleep.sleepStartHour)}:00 – ${"%02d".format(sleep.sleepEndHour)}:00",
+            text = "${"%02d".format(sleep.sleepStartHour)}:${"%02d".format(sleep.sleepStartMinute)} – ${"%02d".format(sleep.sleepEndHour)}:${"%02d".format(sleep.sleepEndMinute)}",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (sleep.interruptions > 0) {
+            Text(
+                text = "夜间亮屏 ${sleep.interruptions} 次",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
 
         // 24h horizontal bar (noon → noon) with sleep block
         Canvas(

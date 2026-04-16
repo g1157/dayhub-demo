@@ -74,6 +74,8 @@ data class JournalEntryEntity(
     val mood: Int = 0,                        // 1–5 (😠😔😐😊🤩), 0 = not set
     val text: String = "",
     val imageUri: String? = null,
+    val smallJoy: String = "",
+    val thoughts: String = "",
     val createdAtEpochMs: Long,
     val updatedAtEpochMs: Long,
 )
@@ -109,7 +111,7 @@ data class JournalMoodSummary(
 @Entity(tableName = "principles")
 data class PrincipleEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    val category: String,                     // "behavior" | "goal" | "thought"
+    val category: String,                     // "behavior" | "goal" | "insight"
     val content: String,
     val isActive: Boolean = true,
     val createdAtEpochMs: Long,
@@ -147,7 +149,7 @@ interface PrincipleDao {
         JournalEntryEntity::class,
         PrincipleEntity::class,
     ],
-    version = 2,
+    version = 4,
     exportSchema = false,
 )
 abstract class HubDatabase : RoomDatabase() {
@@ -241,7 +243,16 @@ class JournalStore(private val dao: JournalDao) {
 
     fun observeCount(): Flow<Int> = dao.observeCount()
 
-    suspend fun save(dateKey: String, mood: Int, text: String, imageUri: String?) {
+    suspend fun getByDate(dateKey: String): JournalEntryEntity? = dao.getByDate(dateKey)
+
+    suspend fun save(
+        dateKey: String,
+        mood: Int,
+        text: String,
+        imageUri: String?,
+        smallJoy: String,
+        thoughts: String,
+    ) {
         val now = System.currentTimeMillis()
         val existing = dao.getByDate(dateKey)
         dao.upsert(
@@ -250,6 +261,8 @@ class JournalStore(private val dao: JournalDao) {
                 mood = mood,
                 text = text,
                 imageUri = imageUri,
+                smallJoy = smallJoy,
+                thoughts = thoughts,
                 createdAtEpochMs = existing?.createdAtEpochMs ?: now,
                 updatedAtEpochMs = now,
             ),

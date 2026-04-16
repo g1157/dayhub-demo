@@ -4,9 +4,7 @@ import kotlinx.serialization.Serializable
 
 @Serializable
 data class GoalContext(
-    val shortTermGoal: String = "",
-    val midTermGoal: String = "",
-    val longTermGoal: String = "",
+    val entries: List<String> = emptyList(),
     val dailyNote: String = "",
 )
 

@@ -19,6 +19,12 @@ private data class BucketAccumulator(
     val launchesByPackage: MutableMap<String, Int> = mutableMapOf(),
 )
 
+data class ScreenEvent(
+    val timestampMs: Long,
+    val isScreenOn: Boolean,
+    val packageName: String?,
+)
+
 class UsageStatsRepository(
     private val context: Context,
 ) {
@@ -82,6 +88,58 @@ class UsageStatsRepository(
             selectedDateKey = now.toLocalDate().toString(),
             days = daySnapshots,
         )
+    }
+
+    suspend fun queryScreenEvents(startMs: Long, endMs: Long): List<ScreenEvent> = withContext(Dispatchers.IO) {
+        if (!hasUsageAccess()) return@withContext emptyList()
+
+        val manager = usageStatsManager()
+        val events = manager.queryEvents(startMs, endMs)
+        val event = UsageEvents.Event()
+        val result = mutableListOf<ScreenEvent>()
+
+        while (events.hasNextEvent()) {
+            events.getNextEvent(event)
+            val timestamp = event.timeStamp.coerceIn(startMs, endMs)
+            when (event.eventType) {
+                UsageEvents.Event.ACTIVITY_RESUMED,
+                UsageEvents.Event.SCREEN_INTERACTIVE,
+                UsageEvents.Event.KEYGUARD_HIDDEN -> {
+                    result.add(
+                        ScreenEvent(
+                            timestampMs = timestamp,
+                            isScreenOn = true,
+                            packageName = event.packageName,
+                        ),
+                    )
+                }
+
+                UsageEvents.Event.ACTIVITY_PAUSED,
+                UsageEvents.Event.MOVE_TO_BACKGROUND,
+                UsageEvents.Event.SCREEN_NON_INTERACTIVE,
+                UsageEvents.Event.KEYGUARD_SHOWN -> {
+                    result.add(
+                        ScreenEvent(
+                            timestampMs = timestamp,
+                            isScreenOn = false,
+                            packageName = event.packageName,
+                        ),
+                    )
+                }
+            }
+        }
+
+        result
+            .sortedBy { it.timestampMs }
+            .fold(mutableListOf<ScreenEvent>()) { acc, screenEvent ->
+                val last = acc.lastOrNull()
+                if (last != null && last.timestampMs == screenEvent.timestampMs && last.isScreenOn == screenEvent.isScreenOn) {
+                    acc
+                } else {
+                    acc.add(screenEvent)
+                    acc
+                }
+            }
     }
 
     private fun queryRangeUsage(

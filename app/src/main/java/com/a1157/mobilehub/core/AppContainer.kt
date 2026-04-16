@@ -2,6 +2,8 @@ package com.a1157.mobilehub.core
 
 import android.content.Context
 import androidx.room.Room
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
@@ -29,11 +31,28 @@ class AppContainer(context: Context) {
         .addInterceptor(logger)
         .build()
 
+    private val migration2To3 = object : Migration(2, 3) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE journal_entries ADD COLUMN smallJoy TEXT NOT NULL DEFAULT ''")
+        }
+    }
+
+    private val migration3To4 = object : Migration(3, 4) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE journal_entries ADD COLUMN thoughts TEXT NOT NULL DEFAULT ''")
+            db.execSQL("UPDATE principles SET category = 'insight' WHERE category = 'thought'")
+        }
+    }
+
     private val database = Room.databaseBuilder(
         appContext,
         HubDatabase::class.java,
         "mobile-hub.db",
-    ).fallbackToDestructiveMigration().build()
+    )
+        .addMigrations(migration2To3, migration3To4)
+        // If a developer ran an older pre-v2 schema locally, allow destructive migration for those versions.
+        .fallbackToDestructiveMigrationFrom(1)
+        .build()
 
     val settingsStore = SecureSettingsStore(appContext, json)
     val snapshotStore = SnapshotStore(
@@ -41,6 +60,7 @@ class AppContainer(context: Context) {
         syncLogDao = database.syncLogDao(),
         json = json,
     )
+    val imageStorage = ImageStorage(appContext)
     val journalStore = JournalStore(database.journalDao())
     val principleStore = PrincipleStore(database.principleDao())
     val usageStatsRepository = UsageStatsRepository(appContext)

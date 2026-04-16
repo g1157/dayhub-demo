@@ -120,11 +120,9 @@ data class AppSettings(
         return telegramBotToken.isNotBlank() && telegramChatId.isNotBlank()
     }
 
-    fun goalContext(): GoalContext {
+    fun goalContext(goalEntries: List<String> = emptyList()): GoalContext {
         return GoalContext(
-            shortTermGoal = shortTermGoal.trim(),
-            midTermGoal = midTermGoal.trim(),
-            longTermGoal = longTermGoal.trim(),
+            entries = goalEntries.map { it.trim() }.filter { it.isNotBlank() },
             dailyNote = dailyNote.trim(),
         )
     }

@@ -50,13 +50,22 @@ data class JournalForAi(
     val mood: Int = 0,
     val moodLabel: String = "",
     val text: String = "",
+    val smallJoy: String = "",
+    val thoughts: String = "",
 )
 
 @Serializable
 data class SleepForAi(
+    // Marked explicitly to avoid over-claiming: this is inferred from phone quiet hours, not a sensor-based sleep record.
+    val inferredFromUsage: Boolean = false,
+    val disclaimer: String = "",
     val durationHours: Int = 0,
+    val durationMinutes: Int = 0,
     val sleepStartHour: Int = 0,
+    val sleepStartMinute: Int = 0,
     val sleepEndHour: Int = 0,
+    val sleepEndMinute: Int = 0,
+    val interruptions: Int = 0,
     val beforeSleepApps: List<String> = emptyList(),
     val afterWakeApps: List<String> = emptyList(),
 )
@@ -118,9 +127,13 @@ object MarkdownComposer {
 
             appendLine("## Goals")
             appendLine()
-            appendLine("- Short Term: ${context.goals.shortTermGoal.ifBlank { "N/A" }}")
-            appendLine("- Mid Term: ${context.goals.midTermGoal.ifBlank { "N/A" }}")
-            appendLine("- Long Term: ${context.goals.longTermGoal.ifBlank { "N/A" }}")
+            if (context.goals.entries.isEmpty()) {
+                appendLine("- Goals: N/A")
+            } else {
+                context.goals.entries.forEach { goal ->
+                    appendLine("- $goal")
+                }
+            }
             appendLine("- Daily Note: ${context.goals.dailyNote.ifBlank { "N/A" }}")
             appendLine()
 

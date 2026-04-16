@@ -53,18 +53,24 @@ class BilibiliRepository(
         private val ZONE_ID = ZoneId.of("Asia/Shanghai")
     }
 
-    suspend fun fetchTodayHistory(sessdata: String, todayDateKey: String): BilibiliSnapshot {
+    /**
+     * Fetch viewing history for a date range.
+     * @param sessdata SESSDATA cookie
+     * @param startDateKey earliest date to include (yyyy-MM-dd), inclusive
+     * @param endDateKey latest date to include (yyyy-MM-dd), inclusive (usually today)
+     */
+    suspend fun fetchHistory(sessdata: String, startDateKey: String, endDateKey: String): BilibiliSnapshot {
         if (sessdata.isBlank()) {
-            return BilibiliSnapshot(lastUpdated = todayDateKey)
+            return BilibiliSnapshot(lastUpdated = endDateKey)
         }
 
-        val todayItems = mutableListOf<BilibiliHistoryItem>()
+        val items = mutableListOf<BilibiliHistoryItem>()
         var maxId = 0L
         var viewAt = 0L
         var hasMore = true
         var pageCount = 0
 
-        while (hasMore && pageCount < 10) {
+        while (hasMore && pageCount < 30) {
             pageCount++
             val url = buildString {
                 append(HISTORY_URL)
@@ -113,33 +119,30 @@ class BilibiliRepository(
                     .atZone(ZONE_ID)
                     .format(DateTimeFormatter.ofPattern("yyyy-MM-dd"))
 
-                if (itemDateKey < todayDateKey) {
+                if (itemDateKey < startDateKey) {
                     hasMore = false
                     break
                 }
 
-                if (itemDateKey == todayDateKey) {
+                if (itemDateKey in startDateKey..endDateKey) {
                     val history = obj["history"]?.jsonObject
                     val business = history?.get("business")?.jsonPrimitive?.content ?: "archive"
                     val duration = obj["duration"]?.jsonPrimitive?.int ?: 0
                     val progress = obj["progress"]?.jsonPrimitive?.int ?: 0
-                    // progress = -1 means fully watched
                     val watchedSeconds = when {
                         progress < 0 -> duration
                         progress > 0 -> progress
                         else -> 0
                     }
 
-                    // Try multiple fields for cover
                     val cover = obj["cover"]?.jsonPrimitive?.content
                         ?: obj["covers"]?.jsonArray?.firstOrNull()?.jsonPrimitive?.content
 
-                    // show_title is often more descriptive for bangumi
                     val showTitle = obj["show_title"]?.jsonPrimitive?.content ?: ""
                     val title = obj["title"]?.jsonPrimitive?.content ?: showTitle.ifBlank { "Unknown" }
                     val displayTitle = if (showTitle.isNotBlank() && showTitle != title) "$title · $showTitle" else title
 
-                    todayItems.add(
+                    items.add(
                         BilibiliHistoryItem(
                             title = displayTitle,
                             authorName = obj["author_name"]?.jsonPrimitive?.content ?: "Unknown",
@@ -164,23 +167,28 @@ class BilibiliRepository(
         }
 
         // Aggregate author stats
-        val authorStats = todayItems
+        val authorStats = items
             .groupBy { it.authorName }
-            .map { (name, items) ->
+            .map { (name, group) ->
                 BilibiliAuthorStat(
                     name = name,
-                    count = items.size,
-                    totalSeconds = items.sumOf { it.watchedSeconds.toLong() },
+                    count = group.size,
+                    totalSeconds = group.sumOf { it.watchedSeconds.toLong() },
                 )
             }
             .sortedByDescending { it.totalSeconds }
 
         return BilibiliSnapshot(
-            lastUpdated = todayDateKey,
-            todayItems = todayItems.sortedByDescending { it.viewAt },
-            totalWatchSeconds = todayItems.sumOf { it.watchedSeconds.toLong() },
-            videoCount = todayItems.size,
+            lastUpdated = endDateKey,
+            todayItems = items.sortedByDescending { it.viewAt },
+            totalWatchSeconds = items.sumOf { it.watchedSeconds.toLong() },
+            videoCount = items.size,
             topAuthors = authorStats.take(5),
         )
+    }
+
+    /** Convenience: fetch today only. */
+    suspend fun fetchTodayHistory(sessdata: String, todayDateKey: String): BilibiliSnapshot {
+        return fetchHistory(sessdata, todayDateKey, todayDateKey)
     }
 }

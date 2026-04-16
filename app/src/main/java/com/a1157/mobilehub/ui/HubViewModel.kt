@@ -14,6 +14,7 @@ import com.a1157.mobilehub.core.HubModule
 import com.a1157.mobilehub.core.JournalEntryEntity
 import com.a1157.mobilehub.core.JournalMoodSummary
 import com.a1157.mobilehub.core.PrincipleEntity
+import com.a1157.mobilehub.core.ScreenEvent
 import com.a1157.mobilehub.core.SyncLogRecord
 import com.a1157.mobilehub.core.SyncSnapshot
 import com.a1157.mobilehub.core.SyncTrigger
@@ -48,6 +49,7 @@ data class HubUiState(
     val testingAi: Boolean = false,
     val testingGithub: Boolean = false,
     val moduleStatuses: Map<HubModule, ModuleUiStatus> = emptyMap(),
+    val todayScreenEvents: List<ScreenEvent> = emptyList(),
     // Journal
     val recentJournalEntries: List<JournalEntryEntity> = emptyList(),
     val monthMoods: List<JournalMoodSummary> = emptyList(),
@@ -86,6 +88,7 @@ class HubViewModel(application: Application) : AndroidViewModel(application) {
     ))
     private val testState = MutableStateFlow(TestUiState())
     private val bilibiliState = MutableStateFlow<BilibiliSnapshot?>(null)
+    private val todayScreenEventsState = MutableStateFlow<List<ScreenEvent>>(emptyList())
 
     private data class DataStoreState(
         val settings: AppSettings = AppSettings(),
@@ -109,6 +112,13 @@ class HubViewModel(application: Application) : AndroidViewModel(application) {
     private val monthRange = moodQueryRange()
     private val monthStart get() = monthRange.first
     private val monthEnd get() = monthRange.second
+
+    init {
+        viewModelScope.launch {
+            migrateGoalsFromSettings()
+        }
+        refreshTodayScreenEvents()
+    }
 
     private val dataStoreState = combine(
         combine(
@@ -142,7 +152,8 @@ class HubViewModel(application: Application) : AndroidViewModel(application) {
         syncState,
         testState,
         bilibiliState,
-    ) { data, sync, test, bilibili ->
+        todayScreenEventsState,
+    ) { data, sync, test, bilibili, screenEvents ->
         HubUiState(
             settings = data.settings,
             latestSnapshot = data.latestSnapshot,
@@ -158,6 +169,7 @@ class HubViewModel(application: Application) : AndroidViewModel(application) {
             testingAi = test.testingAi,
             testingGithub = test.testingGithub,
             moduleStatuses = sync.moduleStatuses,
+            todayScreenEvents = screenEvents,
             recentJournalEntries = data.recentJournal,
             monthMoods = data.monthMoods,
             journalCount = data.journalCount,
@@ -209,6 +221,7 @@ class HubViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 return@launch
             }
+            refreshTodayScreenEvents()
             syncState.update {
                 it.copy(
                     statusMessage = result.errorMessage ?: "同步完成",
@@ -258,6 +271,9 @@ class HubViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             val message = result.errorMessage ?: "${module.label()} 已更新"
+            if (module == HubModule.USAGE) {
+                refreshTodayScreenEvents()
+            }
             updateModuleStatus(module) {
                 copy(
                     running = false,
@@ -324,11 +340,70 @@ class HubViewModel(application: Application) : AndroidViewModel(application) {
         return container.usageStatsRepository.createUsageSettingsIntent()
     }
 
+    private suspend fun migrateGoalsFromSettings() {
+        val settings = container.settingsStore.current()
+        val legacyGoals = listOf(
+            settings.shortTermGoal.trim().takeIf { it.isNotBlank() }?.let { "短期目标: $it" },
+            settings.midTermGoal.trim().takeIf { it.isNotBlank() }?.let { "中期目标: $it" },
+            settings.longTermGoal.trim().takeIf { it.isNotBlank() }?.let { "长期目标: $it" },
+        ).filterNotNull()
+
+        if (legacyGoals.isEmpty()) return
+
+        val existingGoals = container.principleStore.getByCategory("goal")
+            .map { it.content.trim() }
+            .toSet()
+
+        legacyGoals
+            .filterNot { it in existingGoals }
+            .forEach { container.principleStore.add("goal", it) }
+
+        container.settingsStore.save(
+            settings.copy(
+                shortTermGoal = "",
+                midTermGoal = "",
+                longTermGoal = "",
+            ),
+        )
+        syncState.update { it.copy(statusMessage = "已将旧目标迁移到原则页") }
+    }
+
     // ── Journal ─────────────────────────────────────────────────────────────────
 
-    fun saveJournalEntry(dateKey: String, mood: Int, text: String, imageUri: String?) {
+    fun saveJournalEntry(
+        dateKey: String,
+        mood: Int,
+        text: String,
+        imageUri: String?,
+        smallJoy: String,
+        thoughts: String,
+    ) {
         viewModelScope.launch {
-            container.journalStore.save(dateKey, mood, text, imageUri)
+            val existing = container.journalStore.getByDate(dateKey)
+            val previousImage = existing?.imageUri
+
+            // If it's a new content:// URI, copy into internal storage (best-effort).
+            val finalImage = if (imageUri != null && imageUri.startsWith("content://")) {
+                runCatching {
+                    container.imageStorage.saveImage(android.net.Uri.parse(imageUri))
+                }.getOrElse {
+                    // Degrade gracefully: keep original URI if copy fails.
+                    imageUri
+                }
+            } else {
+                imageUri
+            }
+
+            // Cleanup: delete previous managed file only when the new image is successfully stored internally,
+            // or when user removes the image. Avoid deleting when we fall back to a transient content:// URI.
+            val shouldDeletePreviousManaged = previousImage != null &&
+                previousImage != finalImage &&
+                (finalImage == null || finalImage.startsWith("/"))
+            if (shouldDeletePreviousManaged) {
+                container.imageStorage.deleteImage(previousImage!!)
+            }
+
+            container.journalStore.save(dateKey, mood, text, finalImage, smallJoy, thoughts)
         }
     }
 
@@ -339,20 +414,38 @@ class HubViewModel(application: Application) : AndroidViewModel(application) {
         val moodLabels = listOf("", "😠 很差", "😔 低落", "😐 一般", "😊 不错", "🤩 很好")
         val entries = container.journalStore.observeRecent(9999).first()
         return buildString {
-            appendLine("# Life Hub 日记导出")
+            appendLine("# Life Hub Journal Export")
+            appendLine()
+            appendLine("> 导出时间: ${java.time.LocalDateTime.now()}")
             appendLine()
             entries.sortedBy { it.dateKey }.forEach { entry ->
                 appendLine("## ${entry.dateKey}")
+                appendLine()
                 if (entry.mood in 1..5) {
-                    appendLine("心情: ${moodLabels[entry.mood]}")
+                    appendLine("- 心情: ${moodLabels[entry.mood]}")
+                }
+                if (entry.smallJoy.isNotBlank()) {
+                    appendLine("- 小确幸: ${entry.smallJoy}")
+                }
+                if (entry.imageUri != null) {
+                    val imageRef = if (entry.imageUri.startsWith("/")) {
+                        java.io.File(entry.imageUri).name
+                    } else {
+                        entry.imageUri
+                    }
+                    appendLine("- 图片: ![图片]($imageRef)")
                 }
                 if (entry.text.isNotBlank()) {
                     appendLine()
                     appendLine(entry.text)
-                }
-                if (entry.imageUri != null) {
+                } else {
                     appendLine()
-                    appendLine("![图片](${entry.imageUri})")
+                    appendLine("_这一天没有正文内容。_")
+                }
+                if (entry.thoughts.isNotBlank()) {
+                    appendLine()
+                    appendLine("### 今日想法")
+                    appendLine(entry.thoughts)
                 }
                 appendLine()
                 appendLine("---")
@@ -393,11 +486,13 @@ class HubViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val settings = container.settingsStore.current()
             if (settings.bilibiliSessdata.isBlank()) return@launch
-            val dateKey = java.time.LocalDate.now().toString()
+            val today = java.time.LocalDate.now()
+            val startDate = today.minusDays(6).toString()
+            val endDate = today.toString()
             val result = runCatching {
-                container.bilibiliRepo.fetchTodayHistory(settings.bilibiliSessdata, dateKey)
+                container.bilibiliRepo.fetchHistory(settings.bilibiliSessdata, startDate, endDate)
             }.getOrElse {
-                BilibiliSnapshot(lastUpdated = dateKey)
+                BilibiliSnapshot(lastUpdated = endDate)
             }
             bilibiliState.value = result
         }
@@ -414,6 +509,20 @@ class HubViewModel(application: Application) : AndroidViewModel(application) {
         syncState.update { state ->
             val current = state.moduleStatuses[module] ?: ModuleUiStatus()
             state.copy(moduleStatuses = state.moduleStatuses + (module to current.transform()))
+        }
+    }
+
+    fun refreshTodayScreenEvents() {
+        viewModelScope.launch {
+            val now = java.time.ZonedDateTime.now(java.time.ZoneId.of("Asia/Shanghai"))
+            val startMs = now.toLocalDate().minusDays(1).atTime(12, 0)
+                .atZone(now.zone)
+                .toInstant()
+                .toEpochMilli()
+            val endMs = System.currentTimeMillis()
+            todayScreenEventsState.value = runCatching {
+                container.usageStatsRepository.queryScreenEvents(startMs, endMs)
+            }.getOrDefault(emptyList())
         }
     }
 }

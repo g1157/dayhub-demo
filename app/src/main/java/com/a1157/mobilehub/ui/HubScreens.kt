@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -42,16 +44,22 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImagePainter
+import kotlinx.coroutines.launch
 import com.a1157.mobilehub.core.AppSettings
 import com.a1157.mobilehub.core.BilibiliSnapshot
 import com.a1157.mobilehub.core.HubModule
@@ -74,12 +82,13 @@ fun MobileHubApp(
     uiState: HubUiState,
     onSaveSettings: (AppSettings) -> Unit,
     onSyncNow: () -> Unit,
+    onRefreshScreenEvents: () -> Unit,
     onRefreshModule: (HubModule) -> Unit,
     onOpenUsageAccess: () -> Unit,
     onTestAi: (AppSettings) -> Unit,
     onTestGithub: (AppSettings) -> Unit,
-    onSaveJournal: (String, Int, String, String?) -> Unit,
-    onExportJournal: () -> Unit,
+    onSaveJournal: (String, Int, String, String?, String, String) -> Unit,
+    onExportJournal: suspend () -> String,
     onAddPrinciple: (String, String) -> Unit,
     onUpdatePrinciple: (Long, String) -> Unit,
     onDeletePrinciple: (Long) -> Unit,
@@ -163,40 +172,53 @@ fun MobileHubApp(
             }
         },
     ) { paddingValues ->
-        // Keep all pages alive, only show the selected one
-        Box(
+        val pagerState = rememberPagerState(
+            initialPage = selectedTabIndex,
+            pageCount = { LifeHubTab.entries.size },
+        )
+
+        // Sync bottom navigation -> pager
+        LaunchedEffect(selectedTabIndex) {
+            if (pagerState.currentPage != selectedTabIndex) {
+                pagerState.animateScrollToPage(selectedTabIndex)
+            }
+        }
+
+        // Sync pager -> bottom navigation
+        LaunchedEffect(pagerState.currentPage) {
+            if (selectedTabIndex != pagerState.currentPage) {
+                selectedTabIndex = pagerState.currentPage
+            }
+        }
+
+        HorizontalPager(
+            state = pagerState,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues),
-        ) {
-            // Each page stays composed but hidden when not selected.
-            // This avoids re-creation lag on tab switch.
-            val insightsVisible = selectedTab == LifeHubTab.INSIGHTS
-            val journalVisible = selectedTab == LifeHubTab.JOURNAL
-            val principlesVisible = selectedTab == LifeHubTab.PRINCIPLES
-
-            Box(modifier = Modifier.then(if (insightsVisible) Modifier else Modifier.size(0.dp))) {
-                InsightsScreen(
+            beyondViewportPageCount = 2, // keep all 3 tabs alive
+            userScrollEnabled = true,
+        ) { page ->
+            when (LifeHubTab.entries[page]) {
+                LifeHubTab.INSIGHTS -> InsightsScreen(
                     uiState = uiState,
                     onOpenUsageAccess = onOpenUsageAccess,
+                    onRefreshScreenEvents = onRefreshScreenEvents,
                     onRefreshModule = onRefreshModule,
                     onRefreshBilibili = onRefreshBilibili,
                 )
-            }
 
-            Box(modifier = Modifier.then(if (journalVisible) Modifier else Modifier.size(0.dp))) {
-                JournalScreen(
+                LifeHubTab.JOURNAL -> JournalScreen(
                     recentEntries = uiState.recentJournalEntries,
                     monthMoods = uiState.monthMoods,
                     journalCount = uiState.journalCount,
                     onSave = onSaveJournal,
                     onExport = onExportJournal,
                 )
-            }
 
-            Box(modifier = Modifier.then(if (principlesVisible) Modifier else Modifier.size(0.dp))) {
-                PrinciplesScreen(
+                LifeHubTab.PRINCIPLES -> PrinciplesScreen(
                     principles = uiState.principles,
+                    recentEntries = uiState.recentJournalEntries,
                     onAdd = onAddPrinciple,
                     onUpdate = onUpdatePrinciple,
                     onDelete = onDeletePrinciple,
@@ -213,6 +235,7 @@ fun MobileHubApp(
 private fun InsightsScreen(
     uiState: HubUiState,
     onOpenUsageAccess: () -> Unit,
+    onRefreshScreenEvents: () -> Unit,
     onRefreshModule: (HubModule) -> Unit,
     onRefreshBilibili: () -> Unit,
 ) {
@@ -565,11 +588,20 @@ private fun InsightsScreen(
 
         // ── 睡眠卡 ──
         if (context != null && context.usageToday.hourlyBuckets.isNotEmpty()) {
-            val sleepData = remember(context.usageToday.hourlyBuckets) {
-                inferSleep(context.usageToday.hourlyBuckets)
+            val sleepData = remember(context.usageToday.hourlyBuckets, uiState.todayScreenEvents) {
+                inferSleep(
+                    buckets = context.usageToday.hourlyBuckets,
+                    screenEvents = uiState.todayScreenEvents,
+                )
             }
             if (sleepData != null) {
                 GlassCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        SecondaryAction("刷新睡眠") { onRefreshScreenEvents() }
+                    }
                     SleepCard(sleep = sleepData)
 
                     // Steps placeholder (Health Connect integration pending)
@@ -588,6 +620,20 @@ private fun InsightsScreen(
         // ── B站观看卡 ──
         val bilibili = uiState.bilibiliSnapshot
         if (bilibili != null && bilibili.todayItems.isNotEmpty()) {
+            // Group items by date for day navigation
+            val biliByDate = remember(bilibili.todayItems) {
+                bilibili.todayItems.groupBy { item ->
+                    java.time.Instant.ofEpochSecond(item.viewAt)
+                        .atZone(java.time.ZoneId.of("Asia/Shanghai"))
+                        .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd"))
+                }
+            }
+            val biliDates = remember(biliByDate) { biliByDate.keys.sortedDescending() }
+            var biliDateIndex by rememberSaveable { mutableIntStateOf(0) }
+            val biliCurrentDate = biliDates.getOrElse(biliDateIndex) { biliDates.firstOrNull() ?: "" }
+            val biliDayItems = biliByDate[biliCurrentDate] ?: emptyList()
+            val biliDaySeconds = biliDayItems.sumOf { it.watchedSeconds.toLong() }
+
             GlassCard(
                 accent = listOf(
                     Color(0xFFFB7299).copy(alpha = 0.10f),
@@ -602,14 +648,43 @@ private fun InsightsScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         SectionHeader(
                             "BILIBILI",
-                            "今日观看",
-                            "${bilibili.videoCount} 个视频 · ${formatDuration(bilibili.totalWatchSeconds * 1000L)}",
+                            "观看历史",
+                            "共 ${bilibili.videoCount} 个视频 · ${formatDuration(bilibili.totalWatchSeconds * 1000L)}",
                         )
                     }
                     SecondaryAction("刷新") { onRefreshBilibili() }
                 }
 
-                bilibili.todayItems.take(6).forEach { item ->
+                // Date navigation
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    androidx.compose.material3.TextButton(
+                        onClick = { if (biliDateIndex < biliDates.lastIndex) biliDateIndex++ },
+                        enabled = biliDateIndex < biliDates.lastIndex,
+                    ) { Text("◀") }
+
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            if (biliDateIndex == 0) "今天" else biliCurrentDate.takeLast(5),
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Text(
+                            "${biliDayItems.size} 个视频 · ${formatDuration(biliDaySeconds * 1000L)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
+                    androidx.compose.material3.TextButton(
+                        onClick = { if (biliDateIndex > 0) biliDateIndex-- },
+                        enabled = biliDateIndex > 0,
+                    ) { Text("▶") }
+                }
+
+                biliDayItems.take(8).forEach { item ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -625,50 +700,25 @@ private fun InsightsScreen(
                                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(
-                                    item.authorName,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                                Text(item.authorName, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 val watchText = if (item.progress < 0) "看完" else "${formatDuration(item.watchedSeconds * 1000L)}/${formatDuration(item.duration * 1000L)}"
-                                Text(
-                                    watchText,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                                Text(watchText, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 if (item.tagName != null) {
-                                    Text(
-                                        item.tagName,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color(0xFFFB7299).copy(alpha = 0.7f),
-                                    )
+                                    Text(item.tagName, style = MaterialTheme.typography.labelSmall, color = Color(0xFFFB7299).copy(alpha = 0.7f))
                                 }
                             }
                         }
                     }
                 }
-                if (bilibili.todayItems.size > 6) {
-                    Text(
-                        "还有 ${bilibili.todayItems.size - 6} 个视频",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                if (biliDayItems.size > 8) {
+                    Text("还有 ${biliDayItems.size - 8} 个视频", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
 
-                // Top authors
+                // Top authors (全周)
                 if (bilibili.topAuthors.isNotEmpty()) {
-                    Text(
-                        "常看 UP 主",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 4.dp),
-                    )
+                    Text("本周常看 UP 主", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
                     bilibili.topAuthors.take(3).forEach { author ->
-                        Text(
-                            "• ${author.name} · ${author.count}个 · ${formatDuration(author.totalSeconds * 1000L)}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Text("• ${author.name} · ${author.count}个 · ${formatDuration(author.totalSeconds * 1000L)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -679,7 +729,7 @@ private fun InsightsScreen(
                     MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
                 ),
             ) {
-                SectionHeader("BILIBILI", "B站观看历史", "点击刷新拉取今日数据")
+                SectionHeader("BILIBILI", "B站观看历史", "点击刷新拉取近 7 天数据")
                 PrimaryAction("刷新B站") { onRefreshBilibili() }
             }
         }
@@ -788,13 +838,204 @@ private val MoodColors = listOf(
 )
 
 @Composable
+private fun PreviewEditSegmentedControl(
+    isPreviewMode: Boolean,
+    onPreviewSelected: () -> Unit,
+    onEditSelected: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .background(
+                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f),
+                RoundedCornerShape(18.dp),
+            )
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        val activeBrush = Brush.horizontalGradient(
+            listOf(
+                MaterialTheme.colorScheme.secondary.copy(alpha = 0.90f),
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.86f),
+            ),
+        )
+        val inactiveContainer = MaterialTheme.colorScheme.surface.copy(alpha = 0.22f)
+
+        PreviewSegmentButton(
+            label = "预览",
+            active = isPreviewMode,
+            activeBrush = activeBrush,
+            inactiveColor = inactiveContainer,
+            onClick = onPreviewSelected,
+        )
+        PreviewSegmentButton(
+            label = "编辑",
+            active = !isPreviewMode,
+            activeBrush = activeBrush,
+            inactiveColor = inactiveContainer,
+            onClick = onEditSelected,
+        )
+    }
+}
+
+@Composable
+private fun PreviewSegmentButton(
+    label: String,
+    active: Boolean,
+    activeBrush: Brush,
+    inactiveColor: Color,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (active) Color.Transparent else inactiveColor)
+            .then(
+                if (active) {
+                    Modifier.background(activeBrush, RoundedCornerShape(14.dp))
+                } else {
+                    Modifier
+                }
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun JournalActionBar(
+    entryCount: Int,
+    hasImage: Boolean,
+    hasDraft: Boolean,
+    onPickImage: () -> Unit,
+    onRemoveImage: () -> Unit,
+    onExport: () -> Unit,
+    onSave: () -> Unit,
+    saveLabel: String,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(
+                width = 1.dp,
+                brush = Brush.linearGradient(
+                    listOf(
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
+                        MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f),
+                        MaterialTheme.colorScheme.tertiary.copy(alpha = 0.18f),
+                    ),
+                ),
+                shape = RoundedCornerShape(24.dp),
+            )
+            .background(
+                brush = Brush.verticalGradient(
+                    listOf(
+                        MaterialTheme.colorScheme.secondary.copy(alpha = 0.08f),
+                        MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                    ),
+                ),
+                shape = RoundedCornerShape(24.dp),
+            )
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = "ACTIONS",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.secondary,
+            )
+            Text(
+                text = if (hasDraft) "把今天的片段收进日记，再决定要不要导出。" else "写下几句、选一张图，今天这一页就会开始有形状。",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = "累计 $entryCount 篇 · 导出为 Markdown 文件",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .background(
+                    if (hasImage) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                )
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+        ) {
+            Text(
+                text = if (hasImage) "已附图" else "纯文字草稿",
+                style = MaterialTheme.typography.labelLarge,
+                color = if (hasImage) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SecondaryAction("选择图片") { onPickImage() }
+            if (hasImage) {
+                SecondaryAction("移除图片") { onRemoveImage() }
+            }
+        }
+
+        Text(
+            text = if (hasDraft) "草稿就绪，可以直接保存。" else "还没有可保存的内容。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SecondaryAction("导出 Markdown") { onExport() }
+            PrimaryAction(
+                label = saveLabel,
+                enabled = hasDraft,
+                onClick = onSave,
+            )
+        }
+    }
+}
+
+@Composable
 private fun JournalScreen(
     recentEntries: List<JournalEntryEntity>,
     monthMoods: List<com.a1157.mobilehub.core.JournalMoodSummary>,
     journalCount: Int,
-    onSave: (String, Int, String, String?) -> Unit,
-    onExport: () -> Unit,
+    onSave: (String, Int, String, String?, String, String) -> Unit,
+    onExport: suspend () -> String,
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val exportLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.CreateDocument("text/markdown"),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            runCatching {
+                val markdown = onExport()
+                context.contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { writer ->
+                    writer.write(markdown)
+                }
+            }
+        }
+    }
     val today = remember { java.time.LocalDate.now().toString() }
 
     // Which date is being edited — defaults to today, can switch to any past date
@@ -803,21 +1044,40 @@ private fun JournalScreen(
     val editingEntry = recentEntries.find { it.dateKey == editingDate }
 
     var selectedMood by rememberSaveable { mutableIntStateOf(editingEntry?.mood ?: 0) }
-    var journalText by rememberSaveable { mutableStateOf(editingEntry?.text ?: "") }
+    var smallJoy by rememberSaveable { mutableStateOf(editingEntry?.smallJoy ?: "") }
+    var isPreviewMode by rememberSaveable { mutableStateOf(true) }
+    var journalTextFieldValue by rememberSaveable(stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(TextFieldValue(editingEntry?.text ?: "", TextRange((editingEntry?.text ?: "").length)))
+    }
+    val journalText = journalTextFieldValue.text
+    var thoughtsPreviewMode by rememberSaveable { mutableStateOf(false) }
+    var thoughtsFieldValue by rememberSaveable(stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(TextFieldValue(editingEntry?.thoughts ?: "", TextRange((editingEntry?.thoughts ?: "").length)))
+    }
+    val thoughtsText = thoughtsFieldValue.text
     var imageUri by rememberSaveable { mutableStateOf(editingEntry?.imageUri) }
+    var imageReloadKey by rememberSaveable { mutableIntStateOf(0) }
 
     // Image picker
     val imagePicker = androidx.activity.compose.rememberLauncherForActivityResult(
         contract = androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia(),
     ) { uri ->
-        if (uri != null) imageUri = uri.toString()
+        if (uri != null) {
+            imageUri = uri.toString()
+            imageReloadKey += 1
+        }
     }
 
     // Sync form when editing date or entry changes
     LaunchedEffect(editingDate, editingEntry) {
         selectedMood = editingEntry?.mood ?: 0
-        journalText = editingEntry?.text ?: ""
+        smallJoy = editingEntry?.smallJoy ?: ""
+        val text = editingEntry?.text ?: ""
+        journalTextFieldValue = TextFieldValue(text = text, selection = TextRange(text.length))
+        val thoughts = editingEntry?.thoughts ?: ""
+        thoughtsFieldValue = TextFieldValue(text = thoughts, selection = TextRange(thoughts.length))
         imageUri = editingEntry?.imageUri
+        imageReloadKey += 1
     }
 
     Column(
@@ -894,53 +1154,167 @@ private fun JournalScreen(
                 }
             }
 
-            // Text input
+            // Small joy
             androidx.compose.material3.OutlinedTextField(
-                value = journalText,
-                onValueChange = { journalText = it },
+                value = smallJoy,
+                onValueChange = { smallJoy = it },
                 modifier = Modifier.fillMaxWidth(),
-                label = { Text("想法...") },
-                minLines = 4,
+                label = { Text("今日小确幸 ✨") },
+                placeholder = { Text("记录一件让你开心的小事...") },
+                minLines = 1,
+                maxLines = 3,
                 singleLine = false,
             )
 
-            // Image attachment
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                SecondaryAction("选择图片") {
+                Text(
+                    text = "内容",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Medium,
+                )
+                PreviewEditSegmentedControl(
+                    isPreviewMode = isPreviewMode,
+                    onPreviewSelected = { isPreviewMode = true },
+                    onEditSelected = {
+                        isPreviewMode = false
+                        journalTextFieldValue = journalTextFieldValue.copy(
+                            selection = TextRange(journalTextFieldValue.text.length),
+                        )
+                    },
+                )
+            }
+
+            if (isPreviewMode) {
+                MarkdownPreviewCard(
+                    content = journalText,
+                    modifier = Modifier.heightIn(min = 120.dp),
+                    emptyText = "还没有写内容，点右上角“编辑”开始记录。",
+                )
+            } else {
+                androidx.compose.material3.OutlinedTextField(
+                    value = journalTextFieldValue,
+                    onValueChange = { journalTextFieldValue = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("想法... (支持 Markdown)") },
+                    minLines = 4,
+                    singleLine = false,
+                )
+                MarkdownToolbar(
+                    textFieldValue = journalTextFieldValue,
+                    onValueChange = { journalTextFieldValue = it },
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "今日想法",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Medium,
+                )
+                SecondaryAction(if (thoughtsPreviewMode) "编辑" else "预览") {
+                    thoughtsPreviewMode = !thoughtsPreviewMode
+                    if (!thoughtsPreviewMode) {
+                        thoughtsFieldValue = thoughtsFieldValue.copy(
+                            selection = TextRange(thoughtsFieldValue.text.length),
+                        )
+                    }
+                }
+            }
+
+            Text(
+                text = "记录灵感、待办、思考，后续可提炼到原则页的洞见精选。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            if (thoughtsPreviewMode) {
+                MarkdownPreviewCard(
+                    content = thoughtsText,
+                    modifier = Modifier.heightIn(min = 96.dp),
+                    emptyText = "还没有今日想法，切到编辑开始记录。",
+                )
+            } else {
+                androidx.compose.material3.OutlinedTextField(
+                    value = thoughtsFieldValue,
+                    onValueChange = { thoughtsFieldValue = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("今日想法（支持 Markdown）") },
+                    placeholder = { Text("- [ ] 明天先做什么\n- 一个突然想到的点子") },
+                    minLines = 3,
+                    singleLine = false,
+                )
+                MarkdownToolbar(
+                    textFieldValue = thoughtsFieldValue,
+                    onValueChange = { thoughtsFieldValue = it },
+                )
+            }
+
+
+            imageUri?.let { uriString ->
+                val imageModel = remember(uriString, imageReloadKey) {
+                    if (uriString.startsWith("/")) {
+                        java.io.File(uriString)
+                    } else {
+                        android.net.Uri.parse(uriString)
+                    }
+                }
+                val painter = coil.compose.rememberAsyncImagePainter(imageModel)
+                if (painter.state is AsyncImagePainter.State.Error) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 200.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "图片已失效，请重新选择",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                } else {
+                    androidx.compose.foundation.Image(
+                        painter = painter,
+                        contentDescription = "日记附图",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 200.dp)
+                            .clip(RoundedCornerShape(12.dp)),
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    )
+                }
+            }
+
+            val canSave = selectedMood > 0 || smallJoy.isNotBlank() || journalText.isNotBlank() || thoughtsText.isNotBlank()
+            JournalActionBar(
+                entryCount = journalCount,
+                hasImage = imageUri != null,
+                hasDraft = canSave,
+                onPickImage = {
                     imagePicker.launch(
                         androidx.activity.result.PickVisualMediaRequest(
                             androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly,
                         ),
                     )
-                }
-                if (imageUri != null) {
-                    SecondaryAction("移除图片") { imageUri = null }
-                }
-            }
-
-            if (imageUri != null) {
-                val uri = android.net.Uri.parse(imageUri)
-                androidx.compose.foundation.Image(
-                    painter = coil.compose.rememberAsyncImagePainter(uri),
-                    contentDescription = "日记附图",
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 200.dp)
-                        .clip(RoundedCornerShape(12.dp)),
-                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                )
-            }
-
-            // Save button
-            val canSave = selectedMood > 0 || journalText.isNotBlank()
-            PrimaryAction(
-                label = if (editingEntry != null) "更新" else "保存",
-                enabled = canSave,
-                onClick = { onSave(editingDate, selectedMood, journalText, imageUri) },
+                },
+                onRemoveImage = { imageUri = null },
+                onExport = {
+                    exportLauncher.launch("life-hub-journal-${java.time.LocalDate.now()}.md")
+                },
+                onSave = {
+                    onSave(editingDate, selectedMood, journalText, imageUri, smallJoy, thoughtsText)
+                },
+                saveLabel = if (editingEntry != null) "更新" else "保存",
             )
         }
 
@@ -1123,6 +1497,7 @@ private fun JournalScreen(
                 recentEntries.take(10).forEach { entry ->
                     val moodEmoji = if (entry.mood in 1..5) MoodEmojis[entry.mood - 1] else "📝"
                     val isEditing = entry.dateKey == editingDate
+                    val hasJoy = entry.smallJoy.isNotBlank()
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1140,42 +1515,53 @@ private fun JournalScreen(
                         Text(moodEmoji, style = MaterialTheme.typography.bodyLarge)
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                entry.dateKey + if (isEditing) " ← 编辑中" else "",
+                                "${entry.dateKey}${if (hasJoy) " ✨" else ""}${if (isEditing) " ← 编辑中" else ""}",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = if (isEditing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             if (entry.text.isNotBlank()) {
-                                Text(
-                                    entry.text.take(80) + if (entry.text.length > 80) "..." else "",
-                                    style = MaterialTheme.typography.bodyMedium,
+                                MarkdownPreviewCard(
+                                    content = entry.text,
+                                    modifier = Modifier.padding(top = 4.dp),
+                                    emptyText = "",
+                                    maxHeight = 104.dp,
+                                    showFade = true,
                                 )
                             }
                         }
                         if (entry.imageUri != null) {
-                            androidx.compose.foundation.Image(
-                                painter = coil.compose.rememberAsyncImagePainter(android.net.Uri.parse(entry.imageUri)),
-                                contentDescription = null,
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(RoundedCornerShape(6.dp)),
-                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                            )
+                            val imageModel = remember(entry.imageUri) {
+                                if (entry.imageUri.startsWith("/")) {
+                                    val imageFile = java.io.File(entry.imageUri)
+                                    val thumbFile = java.io.File(context.filesDir, "journal_thumbs/${imageFile.name}")
+                                    if (thumbFile.exists()) thumbFile else imageFile
+                                } else {
+                                    android.net.Uri.parse(entry.imageUri)
+                                }
+                            }
+                            val painter = coil.compose.rememberAsyncImagePainter(imageModel)
+                            if (painter.state is AsyncImagePainter.State.Error) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text("失效", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            } else {
+                                androidx.compose.foundation.Image(
+                                    painter = painter,
+                                    contentDescription = null,
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(RoundedCornerShape(6.dp)),
+                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                )
+                            }
                         }
                     }
-                }
-            }
-        }
-
-        // ── Export ──
-        if (recentEntries.isNotEmpty()) {
-            GlassCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("共 $journalCount 篇日记", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    PrimaryAction("导出 Markdown") { onExport() }
                 }
             }
         }
@@ -1187,21 +1573,69 @@ private fun JournalScreen(
 // ─── Principles Screen ──────────────────────────────────────────────────────────
 
 private val PrincipleCategories = listOf(
+    "insight" to "洞见精选",
     "behavior" to "行为原则",
     "goal" to "目标",
-    "thought" to "想法",
 )
+
+private data class ThoughtCandidate(
+    val dateKey: String,
+    val content: String,
+)
+
+private fun buildThoughtCandidates(
+    recentEntries: List<JournalEntryEntity>,
+    existingInsights: Set<String>,
+): List<ThoughtCandidate> {
+    return recentEntries
+        .flatMap { entry ->
+            entry.thoughts.lineSequence()
+                .mapNotNull { line ->
+                    normalizeThoughtCandidate(line)?.takeIf { it !in existingInsights }
+                        ?.let { ThoughtCandidate(entry.dateKey, it) }
+                }
+                .toList()
+        }
+        .distinctBy { it.content }
+}
+
+private fun normalizeThoughtCandidate(line: String): String? {
+    val trimmed = line.trim()
+    if (trimmed.isBlank()) return null
+
+    val normalized = trimmed
+        .replaceFirst(Regex("^[-*] \\[[ xX]\\]\\s*"), "")
+        .replaceFirst(Regex("^[-*]\\s+"), "")
+        .replaceFirst(Regex("^\\d+\\.\\s+"), "")
+        .replaceFirst(Regex("^#+\\s*"), "")
+        .trim()
+
+    return normalized.ifBlank { null }
+}
 
 @Composable
 private fun PrinciplesScreen(
     principles: List<PrincipleEntity>,
+    recentEntries: List<JournalEntryEntity>,
     onAdd: (String, String) -> Unit,
     onUpdate: (Long, String) -> Unit,
     onDelete: (Long) -> Unit,
     @Suppress("UNUSED_PARAMETER") onToggle: (Long) -> Unit,
 ) {
     var showAddDialog by rememberSaveable { mutableStateOf(false) }
+    var showThoughtPicker by rememberSaveable { mutableStateOf(false) }
     var editingId by rememberSaveable { mutableStateOf<Long?>(null) }
+    val existingInsights = remember(principles) {
+        principles
+            .asSequence()
+            .filter { it.category == "insight" }
+            .map { it.content.trim() }
+            .filter { it.isNotBlank() }
+            .toSet()
+    }
+    val thoughtCandidates = remember(recentEntries, existingInsights) {
+        buildThoughtCandidates(recentEntries, existingInsights)
+    }
 
     Column(
         modifier = Modifier
@@ -1246,7 +1680,8 @@ private fun PrinciplesScreen(
                     else -> "💡"
                 }
                 val subtitle = when (category) {
-                    "goal" -> if (items.isEmpty()) "记录你的短期/中期/长期目标" else "${items.size} 条"
+                    "goal" -> if (items.isEmpty()) "长期目标已统一管理在这里" else "${items.size} 条"
+                    "insight" -> if (items.isEmpty()) "把日记里的想法提炼成可复用洞见" else "${items.size} 条"
                     else -> if (items.isEmpty()) "点击右上角「+ 新增」添加" else "${items.size} 条"
                 }
                 SectionHeader(
@@ -1274,6 +1709,15 @@ private fun PrinciplesScreen(
                         )
                     }
                 }
+
+                if (category == "insight") {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    SecondaryAction(
+                        label = if (thoughtCandidates.isEmpty()) "暂无可提炼内容" else "从日记提炼",
+                        enabled = thoughtCandidates.isNotEmpty(),
+                        onClick = { showThoughtPicker = true },
+                    )
+                }
             }
         }
 
@@ -1292,6 +1736,17 @@ private fun PrinciplesScreen(
                 showAddDialog = false
             },
             onDelete = null,
+        )
+    }
+
+    if (showThoughtPicker) {
+        ThoughtPickerDialog(
+            candidates = thoughtCandidates,
+            onPick = { content ->
+                onAdd("insight", content)
+                showThoughtPicker = false
+            },
+            onDismiss = { showThoughtPicker = false },
         )
     }
 
@@ -1315,6 +1770,66 @@ private fun PrinciplesScreen(
             )
         }
     }
+}
+
+@Composable
+private fun ThoughtPickerDialog(
+    candidates: List<ThoughtCandidate>,
+    onPick: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("选择想法提炼为洞见") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (candidates.isEmpty()) {
+                    Text(
+                        text = "最近没有可提炼的新想法。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    candidates.forEach { candidate ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.24f),
+                                    RoundedCornerShape(14.dp),
+                                )
+                                .clickable { onPick(candidate.content) }
+                                .padding(12.dp),
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = candidate.dateKey,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                Text(
+                                    text = candidate.content,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("关闭")
+            }
+        },
+    )
 }
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
@@ -1568,6 +2083,22 @@ private fun SettingsScreen(
                     modifier = Modifier.fillMaxSize().padding(8.dp),
                 )
             }
+        }
+
+        GlassCard {
+            SectionHeader("GOALS", "每日备注", "目标已迁移到原则页的“目标”分类，这里只保留每日备注。")
+            Text(
+                text = "旧版短期 / 中期 / 长期目标会在启动时自动迁移到原则页。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            SettingField(
+                "Daily Note",
+                form.dailyNote,
+                "今天最重要的一句提醒",
+                singleLine = false,
+                minLines = 2,
+            ) { form = form.copy(dailyNote = it) }
         }
 
         // ── Policy ──

@@ -139,6 +139,11 @@ class SyncCoordinator(
         val createdAt = System.currentTimeMillis()
         val dateKey = currentDateKey(createdAt)
         val baseSnapshot = currentDayBaseSnapshot(settings, createdAt, dateKey)
+        val goalEntries = principleStore?.getByCategory("goal")
+            ?.filter { it.isActive }
+            ?.map { it.content.trim() }
+            ?.filter { it.isNotBlank() }
+            ?: emptyList()
 
         when (module) {
             HubModule.USAGE -> {
@@ -276,7 +281,7 @@ class SyncCoordinator(
                 onStage?.invoke("正在生成 AI 总结")
                 val context = if (baseSnapshot.context.dateKey == dateKey && hasContextSignal(baseSnapshot.context)) {
                     baseSnapshot.context.copy(
-                        goals = settings.goalContext(),
+                        goals = settings.goalContext(goalEntries),
                         capturedAtEpochMs = createdAt,
                         aiScoreHistory = buildAiScoreHistory(),
                     )
@@ -411,6 +416,11 @@ class SyncCoordinator(
         createdAt: Long,
         usageGranted: Boolean,
     ): DailyContext = coroutineScope {
+        val goalEntries = principleStore?.getByCategory("goal")
+            ?.filter { it.isActive }
+            ?.map { it.content.trim() }
+            ?.filter { it.isNotBlank() }
+            ?: emptyList()
         val dateKey = currentDateKey(createdAt)
         val issues = mutableListOf<String>()
         val readwiseDeferred = async {
@@ -472,7 +482,7 @@ class SyncCoordinator(
         DailyContext(
             dateKey = dateKey,
             capturedAtEpochMs = createdAt,
-            goals = settings.goalContext(),
+            goals = settings.goalContext(goalEntries),
             readwiseSnapshot = readwiseSnapshot,
             maimemoSnapshot = maimemoSnapshot,
             usageToday = usageWeek.days.lastOrNull { it.dateKey == dateKey } ?: UsageSnapshot(dateKey = dateKey),
@@ -489,18 +499,23 @@ class SyncCoordinator(
         dateKey: String,
     ): SyncSnapshot {
         val latest = snapshotStore.latestSnapshot()
+        val goalEntries = principleStore?.getByCategory("goal")
+            ?.filter { it.isActive }
+            ?.map { it.content.trim() }
+            ?.filter { it.isNotBlank() }
+            ?: emptyList()
         val context = if (latest?.context?.dateKey == dateKey) {
             latest.context.copy(
                 dateKey = dateKey,
                 capturedAtEpochMs = createdAt,
-                goals = settings.goalContext(),
+                goals = settings.goalContext(goalEntries),
                 aiScoreHistory = buildAiScoreHistory(),
             )
         } else {
             DailyContext(
                 dateKey = dateKey,
                 capturedAtEpochMs = createdAt,
-                goals = settings.goalContext(),
+                goals = settings.goalContext(goalEntries),
                 aiScoreHistory = buildAiScoreHistory(),
             )
         }
@@ -589,24 +604,35 @@ class SyncCoordinator(
             ?.map { it.content }
             ?: emptyList()
 
-        val goals = principleStore?.getByCategory("goal")
+        val insights = principleStore?.getByCategory("insight")
             ?.filter { it.isActive }
             ?.map { it.content }
             ?: emptyList()
 
-        val allPrinciples = principles + goals.map { "目标: $it" }
+        val allPrinciples = principles + insights
 
         val bilibili = if (settings.bilibiliSessdata.isNotBlank() && bilibiliRepository != null) {
             runCatching {
                 val repo = bilibiliRepository!!
+                // Fetch today only; filter by 04:00 boundary below
                 val snapshot = repo.fetchTodayHistory(
                     settings.bilibiliSessdata,
                     context.dateKey,
                 )
+                // Day boundary = 04:00 local time
+                // Items between yesterday 04:00 ~ today 04:00 belong to "yesterday"
+                // Items after today 04:00 belong to "today"
+                val zone = java.time.ZoneId.of("Asia/Shanghai")
+                val today4am = java.time.LocalDate.parse(context.dateKey)
+                    .atTime(4, 0)
+                    .atZone(zone)
+                    .toEpochSecond()
+                val todayFiltered = snapshot.todayItems.filter { it.viewAt >= today4am }
+
                 BilibiliSummaryForAi(
-                    videoCount = snapshot.videoCount,
-                    totalWatchMinutes = (snapshot.totalWatchSeconds / 60L).toInt(),
-                    videos = snapshot.todayItems.take(10).map { item ->
+                    videoCount = todayFiltered.size,
+                    totalWatchMinutes = (todayFiltered.sumOf { it.watchedSeconds.toLong() } / 60L).toInt(),
+                    videos = todayFiltered.map { item ->
                         val watchInfo = if (item.progress < 0) "看完" else "${item.watchedSeconds / 60}m/${item.duration / 60}m"
                         "${item.title} (${item.authorName}, $watchInfo)"
                     },
@@ -625,22 +651,48 @@ class SyncCoordinator(
                         mood = entry.mood,
                         moodLabel = moodLabels.getOrElse(entry.mood) { "" },
                         text = entry.text,
+                        smallJoy = entry.smallJoy,
+                        thoughts = entry.thoughts,
                     )
                 }
             }.getOrNull()
         }
 
+        val sleepEvents = if (context.usageToday.hourlyBuckets.isNotEmpty()) {
+            val startMs = java.time.LocalDate.parse(context.dateKey)
+                .minusDays(1)
+                .atTime(12, 0)
+                .atZone(SyncZoneId)
+                .toInstant()
+                .toEpochMilli()
+            runCatching {
+                usageStatsRepository.queryScreenEvents(startMs, context.capturedAtEpochMs)
+            }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+
         // Sleep inference from usage data
         val sleepInference = if (context.usageToday.hourlyBuckets.isNotEmpty()) {
-            com.a1157.mobilehub.ui.inferSleep(context.usageToday.hourlyBuckets)
+            com.a1157.mobilehub.ui.inferSleep(
+                buckets = context.usageToday.hourlyBuckets,
+                screenEvents = sleepEvents,
+            )
         } else {
             null
         }
+        // 注意: 这是基于用机静默段的推断，非真实睡眠监测数据
         val sleep = sleepInference?.let {
             SleepForAi(
+                inferredFromUsage = true,
+                disclaimer = "基于手机静默时段推算，非真实睡眠监测",
                 durationHours = it.durationHours,
+                durationMinutes = it.durationMinutes,
                 sleepStartHour = it.sleepStartHour,
+                sleepStartMinute = it.sleepStartMinute,
                 sleepEndHour = it.sleepEndHour,
+                sleepEndMinute = it.sleepEndMinute,
+                interruptions = it.interruptions,
                 beforeSleepApps = it.beforeSleepApps.take(3).map { app -> "${app.appLabel} ${app.foregroundTimeMs / 60_000}m" },
                 afterWakeApps = it.afterWakeApps.take(3).map { app -> "${app.appLabel} ${app.foregroundTimeMs / 60_000}m" },
             )
