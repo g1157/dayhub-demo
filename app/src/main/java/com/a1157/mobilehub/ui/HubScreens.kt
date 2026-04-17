@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -42,9 +44,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -58,19 +60,15 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImagePainter
 import kotlinx.coroutines.launch
-import com.a1157.mobilehub.core.AiSummary
 import com.a1157.mobilehub.core.AppSettings
 import com.a1157.mobilehub.core.BilibiliSnapshot
-import com.a1157.mobilehub.core.DailyContext
-import com.a1157.mobilehub.core.Defaults
 import com.a1157.mobilehub.core.HubModule
 import com.a1157.mobilehub.core.JournalEntryEntity
 import com.a1157.mobilehub.core.PrincipleEntity
-import com.a1157.mobilehub.core.ScreenEvent
-import com.a1157.mobilehub.core.SyncSnapshot
 
 private enum class LifeHubTab(
     val label: String,
@@ -206,7 +204,7 @@ fun MobileHubApp(
             userScrollEnabled = true,
         ) { page ->
             when (LifeHubTab.entries[page]) {
-                LifeHubTab.INSIGHTS -> InsightsScreen(
+                LifeHubTab.INSIGHTS -> ConfiguredInsightsScreen(
                     uiState = uiState,
                     onOpenUsageAccess = onOpenUsageAccess,
                     onRefreshScreenEvents = onRefreshScreenEvents,
@@ -235,42 +233,649 @@ fun MobileHubApp(
     }
 }
 
-private data class InsightBlockSpec(
+// ─── Insights Screen ────────────────────────────────────────────────────────────
+
+private enum class InsightBlock(
     val id: String,
-    val title: String,
-    val description: String,
-)
-
-private val InsightBlockSpecs = listOf(
-    InsightBlockSpec("aiOverview", "AI 总览", "焦点分数、日期与核心统计。"),
-    InsightBlockSpec("aiStream", "AI 流式预览", "同步时展示模型正在返回的内容。"),
-    InsightBlockSpec("aiAnalysis", "AI 深度分析", "行动建议、目标对照与盲点提醒。"),
-    InsightBlockSpec("usage", "使用统计", "天/周时间线、强度分布与 Top App。"),
-    InsightBlockSpec("sleep", "睡眠推断", "基于用机和亮屏事件估算睡眠区间。"),
-    InsightBlockSpec("bilibili", "B站观看", "观看记录、时长与常看 UP 主。"),
-    InsightBlockSpec("learning", "学习追踪", "Readwise 与墨墨背单词的学习信号。"),
-    InsightBlockSpec("sync", "分发状态", "Telegram / GitHub 同步结果。"),
-    InsightBlockSpec("issues", "同步问题", "同步异常、缺失数据与错误提示。"),
-)
-
-private val InsightBlockSpecMap = InsightBlockSpecs.associateBy { it.id }
-
-private fun normalizeInsightBlockOrder(order: List<String>): List<String> {
-    return (order.filter { it in Defaults.InsightBlockOrder } + Defaults.InsightBlockOrder).distinct()
+    val label: String,
+    val summary: String,
+) {
+    Overview("overview", "总览分数", "Focus Score、日期与核心指标"),
+    AiStream("ai_stream", "AI 流式预览", "同步中展示模型返回片段"),
+    AiAnalysis("ai_analysis", "AI 深度分析", "今日结论、对照与建议"),
+    Usage("usage", "使用统计", "天/周切换、时间线与热力图"),
+    Sleep("sleep", "睡眠推断", "基于静默时段推测睡眠"),
+    Bilibili("bilibili", "B站观看", "历史、作者与时长概览"),
+    Learning("learning", "学习追踪", "Readwise 与墨墨学习信号"),
+    Sync("sync", "分发状态", "Telegram / GitHub 同步结果"),
+    Issues("issues", "同步问题", "异常与失败信息"),
 }
 
-private fun moveInsightBlock(order: List<String>, fromIndex: Int, toIndex: Int): List<String> {
-    if (fromIndex !in order.indices || toIndex !in order.indices || fromIndex == toIndex) return order
-    return order.toMutableList().apply {
-        val item = removeAt(fromIndex)
-        add(toIndex, item)
+private val DefaultInsightBlocks = InsightBlock.entries
+
+private fun resolveInsightBlockOrder(savedOrder: List<String>): List<InsightBlock> {
+    val known = DefaultInsightBlocks.associateBy { it.id }
+    return buildList {
+        savedOrder.forEach { id ->
+            known[id]?.takeIf { it !in this }?.let(::add)
+        }
+        DefaultInsightBlocks.forEach { block ->
+            if (block !in this) add(block)
+        }
     }
 }
 
-// ─── Insights Screen ────────────────────────────────────────────────────────────
+private fun resolveInsightBlocks(settings: AppSettings): List<InsightBlock> {
+    val hidden = settings.hiddenInsightBlocks.toSet()
+    return resolveInsightBlockOrder(settings.insightBlockOrder)
+        .filterNot { it.id in hidden }
+}
 
 @Composable
-private fun InsightsScreen(
+private fun InsightLayoutSettingsCard(
+    orderedBlocks: List<InsightBlock>,
+    hiddenBlockIds: Set<String>,
+    onMoveUp: (String) -> Unit,
+    onMoveDown: (String) -> Unit,
+    onVisibilityChange: (String, Boolean) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+
+    CollapsibleGlassCard(
+        eyebrow = "LAYOUT",
+        title = "洞察页组件布局",
+        subtitle = "可开关组件，也可调整展示顺序。",
+        expanded = expanded,
+        onToggle = { expanded = !expanded },
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 420.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            itemsIndexed(orderedBlocks, key = { _, block -> block.id }) { index, block ->
+                val enabled = block.id !in hiddenBlockIds
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.18f),
+                            RoundedCornerShape(20.dp),
+                        )
+                        .padding(14.dp),
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = block.label,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    text = block.summary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            androidx.compose.material3.Switch(
+                                checked = enabled,
+                                onCheckedChange = { onVisibilityChange(block.id, it) },
+                            )
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            SecondaryAction("上移", enabled = index > 0) { onMoveUp(block.id) }
+                            SecondaryAction("下移", enabled = index < orderedBlocks.lastIndex) { onMoveDown(block.id) }
+                            Text(
+                                text = if (enabled) "已显示" else "已隐藏",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InsightBlockContent(
+    block: InsightBlock,
+    uiState: HubUiState,
+    latestSnapshot: com.a1157.mobilehub.core.SyncSnapshot,
+    onRefreshScreenEvents: () -> Unit,
+    onRefreshModule: (HubModule) -> Unit,
+    onRefreshBilibili: () -> Unit,
+) {
+    val context = latestSnapshot.context
+    val summary = latestSnapshot.summary
+
+    when (block) {
+        InsightBlock.Overview -> {
+            GlassCard(
+                accent = listOf(
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                    MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
+                ),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Column {
+                        Text(
+                            text = "FOCUS SCORE",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.secondary,
+                        )
+                        Text(
+                            text = "${summary?.focusScore ?: 0}",
+                            style = MaterialTheme.typography.displayLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(
+                            text = context.dateKey,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = formatTimestamp(latestSnapshot.createdAtEpochMs),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                summary?.summaryBullets?.firstOrNull()?.let { firstBullet ->
+                    Text(
+                        text = firstBullet,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+
+                MetricsRow(
+                    "用机" to formatDuration(context.usageToday.totalForegroundTimeMs),
+                    "切换" to "${context.usageToday.totalLaunchCount}次",
+                    "焦点" to "${context.usageToday.focusHourCount}h",
+                    "碎片" to "${context.usageToday.fragmentedHourCount}h",
+                )
+            }
+        }
+
+        InsightBlock.AiStream -> {
+            if (uiState.syncing && uiState.aiPreview.rawText.isNotBlank()) {
+                GlassCard {
+                    SectionHeader(
+                        "AI STREAM",
+                        "模型返回中",
+                        uiState.syncStage ?: uiState.aiPreview.status,
+                    )
+                    uiState.aiPreview.focusScore?.let { score ->
+                        Text("Focus Score: $score", style = MaterialTheme.typography.titleMedium)
+                    }
+                    if (uiState.aiPreview.todayConclusion.isNotEmpty()) {
+                        BulletGroup("今日结论", uiState.aiPreview.todayConclusion)
+                    }
+                }
+            }
+        }
+
+        InsightBlock.AiAnalysis -> {
+            if (summary != null) {
+                GlassCard {
+                    var aiExpanded by rememberSaveable { mutableStateOf(false) }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            SectionHeader("AI", "深度分析", "从「我在干嘛」的角度回顾你的一天。")
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            SecondaryAction(if (aiExpanded) "收起" else "展开") { aiExpanded = !aiExpanded }
+                            ModuleRefreshButton(HubModule.AI, uiState.moduleStatus(HubModule.AI), uiState.syncing, onRefreshModule)
+                        }
+                    }
+                    BulletGroup("关键摘要", summary.summaryBullets)
+                    if (aiExpanded) {
+                        BulletGroup("评分依据", summary.focusReasons)
+                        BulletGroup("今日结论", summary.todayConclusion)
+                        BulletGroup("我在干嘛", summary.whatAmIDoing)
+                        BulletGroup("目标对照", summary.goalAlignment)
+                        if (summary.principleViolations.isNotEmpty()) {
+                            BulletGroup("⚠ 原则违反", summary.principleViolations)
+                        }
+                        if (summary.principleAlignments.isNotEmpty()) {
+                            BulletGroup("✓ 原则符合", summary.principleAlignments)
+                        }
+                        BulletGroup("高价值行为", summary.highValueActions)
+                        BulletGroup("低价值/分心行为", summary.lowValueActions)
+                        if (summary.contentQuality.isNotEmpty()) {
+                            BulletGroup("B站内容质量", summary.contentQuality)
+                        }
+                        BulletGroup("学习启发", summary.learningSignals)
+                        if (summary.blindSpots.isNotEmpty()) {
+                            BulletGroup("🔍 你可能忽视了", summary.blindSpots)
+                        }
+                        BulletGroup("明日规划", summary.tomorrowPlan)
+                        BulletGroup("可执行清单", summary.actionChecklist)
+                    }
+                }
+            }
+        }
+
+        InsightBlock.Usage -> {
+            if (context.usageWeek.days.isNotEmpty()) {
+                val weekDays = context.usageWeek.days
+                val todayKey = context.dateKey
+                var selectedDayKey by rememberSaveable { mutableStateOf(todayKey) }
+                var selectedApp by rememberSaveable { mutableStateOf<String?>(null) }
+                var showWeekView by rememberSaveable { mutableStateOf(false) }
+
+                val dayData = weekDays.find { it.dateKey == selectedDayKey }
+                    ?: weekDays.lastOrNull()
+                    ?: context.usageToday
+                val dayColorMap = remember(dayData.entries) {
+                    buildAppColorMap(dayData.entries)
+                }
+                val dayIndex = weekDays.indexOfFirst { it.dateKey == selectedDayKey }
+                val canGoPrev = dayIndex > 0
+                val canGoNext = dayIndex < weekDays.lastIndex
+
+                GlassCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "使用统计",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.secondary,
+                            )
+                            Text(
+                                text = if (showWeekView) "本周" else formatDuration(dayData.totalForegroundTimeMs),
+                                style = MaterialTheme.typography.headlineLarge,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            SecondaryAction(if (showWeekView) "天" else "周") {
+                                showWeekView = !showWeekView
+                                selectedApp = null
+                            }
+                            ModuleRefreshButton(
+                                module = HubModule.USAGE,
+                                status = uiState.moduleStatus(HubModule.USAGE),
+                                syncing = uiState.syncing,
+                                onRefresh = onRefreshModule,
+                            )
+                        }
+                    }
+
+                    if (!showWeekView) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            androidx.compose.material3.TextButton(
+                                onClick = {
+                                    if (canGoPrev) {
+                                        selectedDayKey = weekDays[dayIndex - 1].dateKey
+                                        selectedApp = null
+                                    }
+                                },
+                                enabled = canGoPrev,
+                            ) { Text("◀") }
+
+                            Text(
+                                text = if (selectedDayKey == todayKey) "今天" else selectedDayKey.takeLast(5),
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+
+                            androidx.compose.material3.TextButton(
+                                onClick = {
+                                    if (canGoNext) {
+                                        selectedDayKey = weekDays[dayIndex + 1].dateKey
+                                        selectedApp = null
+                                    }
+                                },
+                                enabled = canGoNext,
+                            ) { Text("▶") }
+                        }
+
+                        if (selectedDayKey != todayKey) {
+                            androidx.compose.material3.TextButton(onClick = {
+                                selectedDayKey = todayKey
+                                selectedApp = null
+                            }) {
+                                Text("回到今天", style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
+
+                        Text(
+                            "夜间 ${formatDuration(dayData.nightUsageMs)} · 焦点 ${dayData.focusHourCount}h · 碎片 ${dayData.fragmentedHourCount}h · ${dayData.totalLaunchCount}次切换",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+
+                        if (dayData.hourlyBuckets.isNotEmpty()) {
+                            AppTimelineChart(
+                                hourlyBuckets = dayData.hourlyBuckets,
+                                appColorMap = dayColorMap,
+                                selectedPackage = selectedApp,
+                            )
+                        }
+
+                        if (dayData.entries.isNotEmpty()) {
+                            AppRankingList(
+                                entries = dayData.entries,
+                                appColorMap = dayColorMap,
+                                selectedPackage = selectedApp,
+                                onAppClick = { pkg ->
+                                    selectedApp = if (selectedApp == pkg) null else pkg
+                                },
+                                maxItems = 5,
+                            )
+                        }
+                    } else {
+                        val weeklyTotals = weekDays.map { it.totalForegroundTimeMs.toFloat() / 60_000f }
+                        MiniTrendBars(values = weeklyTotals)
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                        ) {
+                            weekDays.forEach { day ->
+                                Text(
+                                    day.dateKey.takeLast(5),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
+                        weekDays.reversed().forEach { day ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        selectedDayKey = day.dateKey
+                                        showWeekView = false
+                                        selectedApp = null
+                                    }
+                                    .padding(vertical = 4.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(day.dateKey.takeLast(5), style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    "${formatDuration(day.totalForegroundTimeMs)} · ${day.totalLaunchCount}次 · 焦点${day.focusHourCount}h",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (!showWeekView && dayData.hourlyBuckets.isNotEmpty()) {
+                    GlassCard {
+                        Text(
+                            text = "使用强度分布",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.secondary,
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        UsageIntensityHeatmap(
+                            hourlyBuckets = dayData.hourlyBuckets,
+                        )
+                    }
+                }
+            }
+        }
+
+        InsightBlock.Sleep -> {
+            if (context.usageToday.hourlyBuckets.isNotEmpty()) {
+                val sleepData = remember(context.usageToday.hourlyBuckets, uiState.todayScreenEvents) {
+                    inferSleep(
+                        buckets = context.usageToday.hourlyBuckets,
+                        screenEvents = uiState.todayScreenEvents,
+                    )
+                }
+                if (sleepData != null) {
+                    GlassCard {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                        ) {
+                            SecondaryAction("刷新睡眠") { onRefreshScreenEvents() }
+                        }
+                        SleepCard(sleep = sleepData)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            MetricPill("步数", "待接入")
+                        }
+                    }
+                }
+            }
+        }
+
+        InsightBlock.Bilibili -> {
+            val bilibili = uiState.bilibiliSnapshot
+            if (bilibili != null && bilibili.todayItems.isNotEmpty()) {
+                val biliByDate = remember(bilibili.todayItems) {
+                    bilibili.todayItems.groupBy { item ->
+                        java.time.Instant.ofEpochSecond(item.viewAt)
+                            .atZone(java.time.ZoneId.of("Asia/Shanghai"))
+                            .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd"))
+                    }
+                }
+                val biliDates = remember(biliByDate) { biliByDate.keys.sortedDescending() }
+                var biliDateIndex by rememberSaveable { mutableIntStateOf(0) }
+                val biliCurrentDate = biliDates.getOrElse(biliDateIndex) { biliDates.firstOrNull() ?: "" }
+                val biliDayItems = biliByDate[biliCurrentDate] ?: emptyList()
+                val biliDaySeconds = biliDayItems.sumOf { it.watchedSeconds.toLong() }
+
+                GlassCard(
+                    accent = listOf(
+                        Color(0xFFFB7299).copy(alpha = 0.10f),
+                        MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                    ),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            SectionHeader(
+                                "BILIBILI",
+                                "观看历史",
+                                "共 ${bilibili.videoCount} 个视频 · ${formatDuration(bilibili.totalWatchSeconds * 1000L)}",
+                            )
+                        }
+                        SecondaryAction("刷新") { onRefreshBilibili() }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        androidx.compose.material3.TextButton(
+                            onClick = { if (biliDateIndex < biliDates.lastIndex) biliDateIndex++ },
+                            enabled = biliDateIndex < biliDates.lastIndex,
+                        ) { Text("◀") }
+
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                if (biliDateIndex == 0) "今天" else biliCurrentDate.takeLast(5),
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            Text(
+                                "${biliDayItems.size} 个视频 · ${formatDuration(biliDaySeconds * 1000L)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+
+                        androidx.compose.material3.TextButton(
+                            onClick = { if (biliDateIndex > 0) biliDateIndex-- },
+                            enabled = biliDateIndex > 0,
+                        ) { Text("▶") }
+                    }
+
+                    biliDayItems.take(8).forEach { item ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text("▶", style = MaterialTheme.typography.bodyMedium, color = Color(0xFFFB7299))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    item.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(item.authorName, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    val watchText = if (item.progress < 0) "看完" else "${formatDuration(item.watchedSeconds * 1000L)}/${formatDuration(item.duration * 1000L)}"
+                                    Text(watchText, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    if (item.tagName != null) {
+                                        Text(item.tagName, style = MaterialTheme.typography.labelSmall, color = Color(0xFFFB7299).copy(alpha = 0.7f))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (biliDayItems.size > 8) {
+                        Text("还有 ${biliDayItems.size - 8} 个视频", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+
+                    if (bilibili.topAuthors.isNotEmpty()) {
+                        Text("本周常看 UP 主", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+                        bilibili.topAuthors.take(3).forEach { author ->
+                            Text("• ${author.name} · ${author.count}个 · ${formatDuration(author.totalSeconds * 1000L)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            } else if (uiState.settings.bilibiliSessdata.isNotBlank() && bilibili == null) {
+                GlassCard(
+                    accent = listOf(
+                        Color(0xFFFB7299).copy(alpha = 0.10f),
+                        MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                    ),
+                ) {
+                    SectionHeader("BILIBILI", "B站观看历史", "点击刷新拉取近 7 天数据")
+                    PrimaryAction("刷新B站") { onRefreshBilibili() }
+                }
+            }
+        }
+
+        InsightBlock.Learning -> {
+            GlassCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        SectionHeader("LEARNING", "学习追踪", "Readwise 阅读 + 墨墨背单词")
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        ModuleRefreshButton(HubModule.READWISE, uiState.moduleStatus(HubModule.READWISE), uiState.syncing, onRefreshModule)
+                        ModuleRefreshButton(HubModule.MAIMEMO, uiState.moduleStatus(HubModule.MAIMEMO), uiState.syncing, onRefreshModule)
+                    }
+                }
+                MetricsRow(
+                    "Readwise" to "${context.readwiseSnapshot.stats.total}条",
+                    "墨墨记录" to "${context.maimemoSnapshot.stats.totalRecords}",
+                    "今日新词" to "${context.maimemoSnapshot.stats.newToday}",
+                    "待复习" to "${context.maimemoSnapshot.stats.pendingToday}",
+                )
+
+                val maimemoVolume = context.maimemoSnapshot.stats.sevenDayVolume.map { it.toFloat() }
+                if (maimemoVolume.any { it > 0f }) {
+                    Text("墨墨 7 天复习量", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    MiniTrendBars(values = maimemoVolume)
+                }
+
+                context.readwiseSnapshot.groupedHighlights.take(2).forEach { group ->
+                    Text("${group.dateKey} · ${group.highlights.size} 条", style = MaterialTheme.typography.titleMedium)
+                    group.highlights.take(2).forEach { highlight ->
+                        Text("• ${highlight.title ?: "Untitled"}: ${highlight.text}", style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+        }
+
+        InsightBlock.Sync -> {
+            GlassCard {
+                SectionHeader("SYNC", "分发状态", "Telegram + GitHub 同步结果")
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    ModuleRefreshButton(HubModule.TELEGRAM, uiState.moduleStatus(HubModule.TELEGRAM), uiState.syncing, onRefreshModule)
+                    ModuleRefreshButton(HubModule.GITHUB, uiState.moduleStatus(HubModule.GITHUB), uiState.syncing, onRefreshModule)
+                }
+                latestSnapshot.telegramResult?.let { telegram ->
+                    StatusDot(
+                        color = if (telegram.success) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                        label = "Telegram: ${telegram.detail}",
+                    )
+                }
+                latestSnapshot.githubResult?.let { github ->
+                    StatusDot(
+                        color = if (github.success) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                        label = "GitHub: ${github.conclusion.ifBlank { github.detail }}",
+                    )
+                }
+            }
+        }
+
+        InsightBlock.Issues -> {
+            if (context.issues.isNotEmpty()) {
+                GlassCard(
+                    accent = listOf(
+                        MaterialTheme.colorScheme.error.copy(alpha = 0.15f),
+                        MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                    ),
+                ) {
+                    SectionHeader("ISSUES", "同步问题", null)
+                    context.issues.forEach { issue ->
+                        Text("• $issue", style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConfiguredInsightsScreen(
     uiState: HubUiState,
     onOpenUsageAccess: () -> Unit,
     onRefreshScreenEvents: () -> Unit,
@@ -278,8 +883,9 @@ private fun InsightsScreen(
     onRefreshBilibili: () -> Unit,
 ) {
     val latestSnapshot = uiState.latestSnapshot
-    val context = latestSnapshot?.context
-    val summary = latestSnapshot?.summary
+    val visibleBlocks = remember(uiState.settings.insightBlockOrder, uiState.settings.hiddenInsightBlocks) {
+        resolveInsightBlocks(uiState.settings)
+    }
 
     Column(
         modifier = Modifier
@@ -288,7 +894,6 @@ private fun InsightsScreen(
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Status banner
         if (uiState.statusMessage != null && uiState.syncing) {
             GlassCard(
                 accent = listOf(
@@ -301,7 +906,6 @@ private fun InsightsScreen(
             }
         }
 
-        // Usage access warning
         if (!uiState.usageAccessGranted) {
             GlassCard(
                 accent = listOf(
@@ -314,7 +918,6 @@ private fun InsightsScreen(
             }
         }
 
-        // Empty state
         if (latestSnapshot == null) {
             GlassCard {
                 SectionHeader("空状态", "还没有数据", "先去设置页填好参数，然后点「同步」。")
@@ -323,74 +926,16 @@ private fun InsightsScreen(
             return
         }
 
-        val configuredInsightOrder = normalizeInsightBlockOrder(uiState.settings.insightBlockOrder)
-        val hiddenInsightBlocks = uiState.settings.hiddenInsightBlocks.filter { it in Defaults.InsightBlockOrder }.toSet()
-        val visibleInsightBlocks = configuredInsightOrder.filterNot(hiddenInsightBlocks::contains)
-
-        visibleInsightBlocks.forEach { blockId ->
-            key(blockId) {
-                when (blockId) {
-                    "aiOverview" -> InsightAiOverviewBlock(
-                        latestSnapshot = latestSnapshot,
-                        context = context,
-                        summary = summary,
-                    )
-
-                    "aiStream" -> InsightAiStreamBlock(uiState = uiState)
-                    "aiAnalysis" -> summary?.let {
-                        InsightAiAnalysisBlock(
-                            summary = it,
-                            uiState = uiState,
-                            onRefreshModule = onRefreshModule,
-                        )
-                    }
-
-                    "usage" -> context?.takeIf { it.usageWeek.days.isNotEmpty() }?.let {
-                        InsightUsageBlock(
-                            context = it,
-                            uiState = uiState,
-                            onRefreshModule = onRefreshModule,
-                        )
-                    }
-
-                    "sleep" -> context?.takeIf { it.usageToday.hourlyBuckets.isNotEmpty() }?.let {
-                        InsightSleepBlock(
-                            context = it,
-                            screenEvents = uiState.todayScreenEvents,
-                            onRefreshScreenEvents = onRefreshScreenEvents,
-                        )
-                    }
-
-                    "bilibili" -> InsightBilibiliBlock(
-                        bilibili = uiState.bilibiliSnapshot,
-                        sessdata = uiState.settings.bilibiliSessdata,
-                        onRefreshBilibili = onRefreshBilibili,
-                    )
-
-                    "learning" -> context?.let {
-                        InsightLearningBlock(
-                            context = it,
-                            uiState = uiState,
-                            onRefreshModule = onRefreshModule,
-                        )
-                    }
-
-                    "sync" -> InsightSyncBlock(
-                        snapshot = latestSnapshot,
-                        uiState = uiState,
-                        onRefreshModule = onRefreshModule,
-                    )
-
-                    "issues" -> context?.takeIf { it.issues.isNotEmpty() }?.let {
-                        InsightIssuesBlock(context = it)
-                    }
-                }
-            }
-        }
-
-        if (visibleInsightBlocks.isEmpty()) {
-            GlassCard {
-                SectionHeader("LAYOUT", "洞察组件已全部关闭", "去设置页重新打开想看的模块，或者调整展示顺序。")
+        visibleBlocks.forEach { block ->
+            key(block.id) {
+                InsightBlockContent(
+                    block = block,
+                    uiState = uiState,
+                    latestSnapshot = latestSnapshot,
+                    onRefreshScreenEvents = onRefreshScreenEvents,
+                    onRefreshModule = onRefreshModule,
+                    onRefreshBilibili = onRefreshBilibili,
+                )
             }
         }
 
@@ -411,557 +956,6 @@ private fun ModuleRefreshButton(
         else -> "刷新"
     }
     SecondaryAction(label = label, enabled = enabled) { onRefresh(module) }
-}
-
-@Composable
-private fun InsightAiOverviewBlock(
-    latestSnapshot: SyncSnapshot,
-    context: DailyContext?,
-    summary: AiSummary?,
-) {
-    GlassCard(
-        accent = listOf(
-            MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
-            MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
-        ),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Top,
-        ) {
-            Column {
-                Text(
-                    text = "FOCUS SCORE",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.secondary,
-                )
-                Text(
-                    text = "${summary?.focusScore ?: 0}",
-                    style = MaterialTheme.typography.displayLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
-            Column(horizontalAlignment = Alignment.End) {
-                Text(
-                    text = context?.dateKey ?: "",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    text = formatTimestamp(latestSnapshot.createdAtEpochMs),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-
-        summary?.summaryBullets?.firstOrNull()?.let { firstBullet ->
-            Text(
-                text = firstBullet,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-        }
-
-        if (context != null) {
-            MetricsRow(
-                "用机" to formatDuration(context.usageToday.totalForegroundTimeMs),
-                "切换" to "${context.usageToday.totalLaunchCount}次",
-                "焦点" to "${context.usageToday.focusHourCount}h",
-                "碎片" to "${context.usageToday.fragmentedHourCount}h",
-            )
-        }
-    }
-}
-
-@Composable
-private fun InsightAiStreamBlock(uiState: HubUiState) {
-    if (!uiState.syncing || uiState.aiPreview.rawText.isBlank()) return
-
-    GlassCard {
-        SectionHeader(
-            "AI STREAM",
-            "模型返回中",
-            uiState.syncStage ?: uiState.aiPreview.status,
-        )
-        uiState.aiPreview.focusScore?.let { score ->
-            Text("Focus Score: $score", style = MaterialTheme.typography.titleMedium)
-        }
-        if (uiState.aiPreview.todayConclusion.isNotEmpty()) {
-            BulletGroup("今日结论", uiState.aiPreview.todayConclusion)
-        }
-    }
-}
-
-@Composable
-private fun InsightAiAnalysisBlock(
-    summary: AiSummary,
-    uiState: HubUiState,
-    onRefreshModule: (HubModule) -> Unit,
-) {
-    GlassCard {
-        var aiExpanded by rememberSaveable { mutableStateOf(false) }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                SectionHeader("AI", "深度分析", "从「我在干嘛」的角度回顾你的一天。")
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                SecondaryAction(if (aiExpanded) "收起" else "展开") { aiExpanded = !aiExpanded }
-                ModuleRefreshButton(HubModule.AI, uiState.moduleStatus(HubModule.AI), uiState.syncing, onRefreshModule)
-            }
-        }
-        BulletGroup("关键摘要", summary.summaryBullets)
-        if (aiExpanded) {
-            BulletGroup("评分依据", summary.focusReasons)
-            BulletGroup("今日结论", summary.todayConclusion)
-            BulletGroup("我在干嘛", summary.whatAmIDoing)
-            BulletGroup("目标对照", summary.goalAlignment)
-            if (summary.principleViolations.isNotEmpty()) {
-                BulletGroup("⚠ 原则违反", summary.principleViolations)
-            }
-            if (summary.principleAlignments.isNotEmpty()) {
-                BulletGroup("✓ 原则符合", summary.principleAlignments)
-            }
-            BulletGroup("高价值行为", summary.highValueActions)
-            BulletGroup("低价值/分心行为", summary.lowValueActions)
-            if (summary.contentQuality.isNotEmpty()) {
-                BulletGroup("B站内容质量", summary.contentQuality)
-            }
-            BulletGroup("学习启发", summary.learningSignals)
-            if (summary.blindSpots.isNotEmpty()) {
-                BulletGroup("🔍 你可能忽视了", summary.blindSpots)
-            }
-            BulletGroup("明日规划", summary.tomorrowPlan)
-            BulletGroup("可执行清单", summary.actionChecklist)
-        }
-    }
-}
-
-@Composable
-private fun InsightUsageBlock(
-    context: DailyContext,
-    uiState: HubUiState,
-    onRefreshModule: (HubModule) -> Unit,
-) {
-    val weekDays = context.usageWeek.days
-    val todayKey = context.dateKey
-    var selectedDayKey by rememberSaveable { mutableStateOf(todayKey) }
-    var selectedApp by rememberSaveable { mutableStateOf<String?>(null) }
-    var showWeekView by rememberSaveable { mutableStateOf(false) }
-
-    val dayData = weekDays.find { it.dateKey == selectedDayKey }
-        ?: weekDays.lastOrNull()
-        ?: context.usageToday
-    val dayColorMap = remember(dayData.entries) {
-        buildAppColorMap(dayData.entries)
-    }
-
-    val dayIndex = weekDays.indexOfFirst { it.dateKey == selectedDayKey }
-    val canGoPrev = dayIndex > 0
-    val canGoNext = dayIndex < weekDays.lastIndex
-
-    GlassCard {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "使用统计",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.secondary,
-                )
-                Text(
-                    text = if (showWeekView) "本周" else formatDuration(dayData.totalForegroundTimeMs),
-                    style = MaterialTheme.typography.headlineLarge,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                SecondaryAction(if (showWeekView) "天" else "周") {
-                    showWeekView = !showWeekView
-                    selectedApp = null
-                }
-                ModuleRefreshButton(
-                    module = HubModule.USAGE,
-                    status = uiState.moduleStatus(HubModule.USAGE),
-                    syncing = uiState.syncing,
-                    onRefresh = onRefreshModule,
-                )
-            }
-        }
-
-        if (!showWeekView) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TextButton(
-                    onClick = {
-                        if (canGoPrev) {
-                            selectedDayKey = weekDays[dayIndex - 1].dateKey
-                            selectedApp = null
-                        }
-                    },
-                    enabled = canGoPrev,
-                ) { Text("◀") }
-
-                Text(
-                    text = if (selectedDayKey == todayKey) "今天" else selectedDayKey.takeLast(5),
-                    style = MaterialTheme.typography.titleMedium,
-                )
-
-                TextButton(
-                    onClick = {
-                        if (canGoNext) {
-                            selectedDayKey = weekDays[dayIndex + 1].dateKey
-                            selectedApp = null
-                        }
-                    },
-                    enabled = canGoNext,
-                ) { Text("▶") }
-            }
-
-            if (selectedDayKey != todayKey) {
-                TextButton(onClick = {
-                    selectedDayKey = todayKey
-                    selectedApp = null
-                }) {
-                    Text("回到今天", style = MaterialTheme.typography.labelLarge)
-                }
-            }
-
-            Text(
-                "夜间 ${formatDuration(dayData.nightUsageMs)} · 焦点 ${dayData.focusHourCount}h · 碎片 ${dayData.fragmentedHourCount}h · ${dayData.totalLaunchCount}次切换",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
-            if (dayData.hourlyBuckets.isNotEmpty()) {
-                AppTimelineChart(
-                    hourlyBuckets = dayData.hourlyBuckets,
-                    appColorMap = dayColorMap,
-                    selectedPackage = selectedApp,
-                )
-            }
-
-            if (dayData.entries.isNotEmpty()) {
-                AppRankingList(
-                    entries = dayData.entries,
-                    appColorMap = dayColorMap,
-                    selectedPackage = selectedApp,
-                    onAppClick = { pkg -> selectedApp = if (selectedApp == pkg) null else pkg },
-                    maxItems = 5,
-                )
-            }
-        } else {
-            val weeklyTotals = weekDays.map { it.totalForegroundTimeMs.toFloat() / 60_000f }
-            MiniTrendBars(values = weeklyTotals)
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-            ) {
-                weekDays.forEach { day ->
-                    Text(
-                        day.dateKey.takeLast(5),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-            weekDays.reversed().forEach { day ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            selectedDayKey = day.dateKey
-                            showWeekView = false
-                            selectedApp = null
-                        }
-                        .padding(vertical = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(day.dateKey.takeLast(5), style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        "${formatDuration(day.totalForegroundTimeMs)} · ${day.totalLaunchCount}次 · 焦点${day.focusHourCount}h",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
-    }
-
-    if (!showWeekView && dayData.hourlyBuckets.isNotEmpty()) {
-        GlassCard {
-            Text(
-                text = "使用强度分布",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.secondary,
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            UsageIntensityHeatmap(hourlyBuckets = dayData.hourlyBuckets)
-        }
-    }
-}
-
-@Composable
-private fun InsightSleepBlock(
-    context: DailyContext,
-    screenEvents: List<ScreenEvent>,
-    onRefreshScreenEvents: () -> Unit,
-) {
-    val sleepData = remember(context.usageToday.hourlyBuckets, screenEvents) {
-        inferSleep(
-            buckets = context.usageToday.hourlyBuckets,
-            screenEvents = screenEvents,
-        )
-    } ?: return
-
-    GlassCard {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End,
-        ) {
-            SecondaryAction("刷新睡眠") { onRefreshScreenEvents() }
-        }
-        SleepCard(sleep = sleepData)
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            MetricPill("步数", "待接入")
-        }
-    }
-}
-
-@Composable
-private fun InsightBilibiliBlock(
-    bilibili: BilibiliSnapshot?,
-    sessdata: String,
-    onRefreshBilibili: () -> Unit,
-) {
-    if (bilibili != null && bilibili.todayItems.isNotEmpty()) {
-        val biliByDate = remember(bilibili.todayItems) {
-            bilibili.todayItems.groupBy { item ->
-                java.time.Instant.ofEpochSecond(item.viewAt)
-                    .atZone(java.time.ZoneId.of("Asia/Shanghai"))
-                    .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd"))
-            }
-        }
-        val biliDates = remember(biliByDate) { biliByDate.keys.sortedDescending() }
-        var biliDateIndex by rememberSaveable(biliDates) { mutableIntStateOf(0) }
-        val biliCurrentDate = biliDates.getOrElse(biliDateIndex) { biliDates.firstOrNull() ?: "" }
-        val biliDayItems = biliByDate[biliCurrentDate] ?: emptyList()
-        val biliDaySeconds = biliDayItems.sumOf { it.watchedSeconds.toLong() }
-
-        GlassCard(
-            accent = listOf(
-                Color(0xFFFB7299).copy(alpha = 0.10f),
-                MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-            ),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    SectionHeader(
-                        "BILIBILI",
-                        "观看历史",
-                        "共 ${bilibili.videoCount} 个视频 · ${formatDuration(bilibili.totalWatchSeconds * 1000L)}",
-                    )
-                }
-                SecondaryAction("刷新") { onRefreshBilibili() }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TextButton(
-                    onClick = { if (biliDateIndex < biliDates.lastIndex) biliDateIndex++ },
-                    enabled = biliDateIndex < biliDates.lastIndex,
-                ) { Text("◀") }
-
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        if (biliDateIndex == 0) "今天" else biliCurrentDate.takeLast(5),
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                    Text(
-                        "${biliDayItems.size} 个视频 · ${formatDuration(biliDaySeconds * 1000L)}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-
-                TextButton(
-                    onClick = { if (biliDateIndex > 0) biliDateIndex-- },
-                    enabled = biliDateIndex > 0,
-                ) { Text("▶") }
-            }
-
-            biliDayItems.take(8).forEach { item ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text("▶", style = MaterialTheme.typography.bodyMedium, color = Color(0xFFFB7299))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            item.title,
-                            style = MaterialTheme.typography.bodyMedium,
-                            maxLines = 1,
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(item.authorName, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            val watchText = if (item.progress < 0) "看完" else "${formatDuration(item.watchedSeconds * 1000L)}/${formatDuration(item.duration * 1000L)}"
-                            Text(watchText, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            if (item.tagName != null) {
-                                Text(item.tagName, style = MaterialTheme.typography.labelSmall, color = Color(0xFFFB7299).copy(alpha = 0.7f))
-                            }
-                        }
-                    }
-                }
-            }
-            if (biliDayItems.size > 8) {
-                Text("还有 ${biliDayItems.size - 8} 个视频", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-
-            if (bilibili.topAuthors.isNotEmpty()) {
-                Text(
-                    "本周常看 UP 主",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
-                bilibili.topAuthors.take(3).forEach { author ->
-                    Text(
-                        "• ${author.name} · ${author.count}个 · ${formatDuration(author.totalSeconds * 1000L)}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
-        return
-    }
-
-    if (sessdata.isNotBlank() && bilibili == null) {
-        GlassCard(
-            accent = listOf(
-                Color(0xFFFB7299).copy(alpha = 0.10f),
-                MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-            ),
-        ) {
-            SectionHeader("BILIBILI", "B站观看历史", "点击刷新拉取近 7 天数据")
-            PrimaryAction("刷新B站") { onRefreshBilibili() }
-        }
-    }
-}
-
-@Composable
-private fun InsightLearningBlock(
-    context: DailyContext,
-    uiState: HubUiState,
-    onRefreshModule: (HubModule) -> Unit,
-) {
-    GlassCard {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                SectionHeader("LEARNING", "学习追踪", "Readwise 阅读 + 墨墨背单词")
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                ModuleRefreshButton(HubModule.READWISE, uiState.moduleStatus(HubModule.READWISE), uiState.syncing, onRefreshModule)
-                ModuleRefreshButton(HubModule.MAIMEMO, uiState.moduleStatus(HubModule.MAIMEMO), uiState.syncing, onRefreshModule)
-            }
-        }
-        MetricsRow(
-            "Readwise" to "${context.readwiseSnapshot.stats.total}条",
-            "墨墨记录" to "${context.maimemoSnapshot.stats.totalRecords}",
-            "今日新词" to "${context.maimemoSnapshot.stats.newToday}",
-            "待复习" to "${context.maimemoSnapshot.stats.pendingToday}",
-        )
-
-        val maimemoVolume = context.maimemoSnapshot.stats.sevenDayVolume.map { it.toFloat() }
-        if (maimemoVolume.any { it > 0f }) {
-            Text("墨墨 7 天复习量", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            MiniTrendBars(values = maimemoVolume)
-        }
-
-        context.readwiseSnapshot.groupedHighlights.take(2).forEach { group ->
-            Text("${group.dateKey} · ${group.highlights.size} 条", style = MaterialTheme.typography.titleMedium)
-            group.highlights.take(2).forEach { highlight ->
-                Text("• ${highlight.title ?: "Untitled"}: ${highlight.text}", style = MaterialTheme.typography.bodyMedium)
-            }
-        }
-    }
-}
-
-@Composable
-private fun InsightSyncBlock(
-    snapshot: SyncSnapshot,
-    uiState: HubUiState,
-    onRefreshModule: (HubModule) -> Unit,
-) {
-    GlassCard {
-        SectionHeader("SYNC", "分发状态", "Telegram + GitHub 同步结果")
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            ModuleRefreshButton(HubModule.TELEGRAM, uiState.moduleStatus(HubModule.TELEGRAM), uiState.syncing, onRefreshModule)
-            ModuleRefreshButton(HubModule.GITHUB, uiState.moduleStatus(HubModule.GITHUB), uiState.syncing, onRefreshModule)
-        }
-        snapshot.telegramResult?.let { telegram ->
-            StatusDot(
-                color = if (telegram.success) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-                label = "Telegram: ${telegram.detail}",
-            )
-        }
-        snapshot.githubResult?.let { github ->
-            StatusDot(
-                color = if (github.success) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-                label = "GitHub: ${github.conclusion.ifBlank { github.detail }}",
-            )
-        }
-    }
-}
-
-@Composable
-private fun InsightIssuesBlock(context: DailyContext) {
-    GlassCard(
-        accent = listOf(
-            MaterialTheme.colorScheme.error.copy(alpha = 0.15f),
-            MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-        ),
-    ) {
-        SectionHeader("ISSUES", "同步问题", null)
-        context.issues.forEach { issue ->
-            Text("• $issue", style = MaterialTheme.typography.bodyMedium)
-        }
-    }
 }
 
 // ─── Journal Screen ─────────────────────────────────────────────────────────────
@@ -1045,12 +1039,77 @@ private fun PreviewSegmentButton(
 }
 
 @Composable
+private fun JournalMarkdownSection(
+    title: String,
+    subtitle: String,
+    textFieldValue: TextFieldValue,
+    onValueChange: (TextFieldValue) -> Unit,
+    isPreviewMode: Boolean,
+    onPreviewSelected: () -> Unit,
+    onEditSelected: () -> Unit,
+    fieldLabel: String,
+    placeholder: String,
+    emptyText: String,
+    modifier: Modifier = Modifier,
+    previewMinHeight: Dp = 112.dp,
+    minLines: Int = 4,
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Medium,
+            )
+            PreviewEditSegmentedControl(
+                isPreviewMode = isPreviewMode,
+                onPreviewSelected = onPreviewSelected,
+                onEditSelected = onEditSelected,
+            )
+        }
+
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        if (isPreviewMode) {
+            MarkdownPreviewCard(
+                content = textFieldValue.text,
+                modifier = Modifier.heightIn(min = previewMinHeight),
+                emptyText = emptyText,
+            )
+        } else {
+            androidx.compose.material3.OutlinedTextField(
+                value = textFieldValue,
+                onValueChange = onValueChange,
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text(fieldLabel) },
+                placeholder = { Text(placeholder) },
+                minLines = minLines,
+                singleLine = false,
+            )
+            MarkdownToolbar(
+                textFieldValue = textFieldValue,
+                onValueChange = onValueChange,
+            )
+        }
+    }
+}
+
+@Composable
 private fun JournalActionBar(
     entryCount: Int,
     hasImage: Boolean,
     hasDraft: Boolean,
-    onPickImage: () -> Unit,
-    onRemoveImage: () -> Unit,
     onExport: () -> Unit,
     onSave: () -> Unit,
     saveLabel: String,
@@ -1127,9 +1186,6 @@ private fun JournalActionBar(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            SecondaryAction(if (hasImage) "移除图片" else "选择图片") {
-                if (hasImage) onRemoveImage() else onPickImage()
-            }
             SecondaryAction("导出 Markdown") { onExport() }
             PrimaryAction(
                 label = saveLabel,
@@ -1172,12 +1228,12 @@ private fun JournalScreen(
 
     var selectedMood by rememberSaveable { mutableIntStateOf(editingEntry?.mood ?: 0) }
     var smallJoy by rememberSaveable { mutableStateOf(editingEntry?.smallJoy ?: "") }
-    var isPreviewMode by rememberSaveable { mutableStateOf(true) }
+    var journalPreviewMode by rememberSaveable { mutableStateOf(true) }
     var journalTextFieldValue by rememberSaveable(stateSaver = TextFieldValue.Saver) {
         mutableStateOf(TextFieldValue(editingEntry?.text ?: "", TextRange((editingEntry?.text ?: "").length)))
     }
     val journalText = journalTextFieldValue.text
-    var thoughtsPreviewMode by rememberSaveable { mutableStateOf(false) }
+    var thoughtsPreviewMode by rememberSaveable { mutableStateOf(true) }
     var thoughtsFieldValue by rememberSaveable(stateSaver = TextFieldValue.Saver) {
         mutableStateOf(TextFieldValue(editingEntry?.thoughts ?: "", TextRange((editingEntry?.thoughts ?: "").length)))
     }
@@ -1199,6 +1255,8 @@ private fun JournalScreen(
     LaunchedEffect(editingDate, editingEntry) {
         selectedMood = editingEntry?.mood ?: 0
         smallJoy = editingEntry?.smallJoy ?: ""
+        journalPreviewMode = true
+        thoughtsPreviewMode = true
         val text = editingEntry?.text ?: ""
         journalTextFieldValue = TextFieldValue(text = text, selection = TextRange(text.length))
         val thoughts = editingEntry?.thoughts ?: ""
@@ -1293,96 +1351,45 @@ private fun JournalScreen(
                 singleLine = false,
             )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "内容",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Medium,
-                )
-                PreviewEditSegmentedControl(
-                    isPreviewMode = isPreviewMode,
-                    onPreviewSelected = { isPreviewMode = true },
-                    onEditSelected = {
-                        isPreviewMode = false
-                        journalTextFieldValue = journalTextFieldValue.copy(
-                            selection = TextRange(journalTextFieldValue.text.length),
-                        )
-                    },
-                )
-            }
-
-            if (isPreviewMode) {
-                MarkdownPreviewCard(
-                    content = journalText,
-                    modifier = Modifier.heightIn(min = 120.dp),
-                    emptyText = "还没有写内容，点右上角“编辑”开始记录。",
-                )
-            } else {
-                androidx.compose.material3.OutlinedTextField(
-                    value = journalTextFieldValue,
-                    onValueChange = { journalTextFieldValue = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("想法... (支持 Markdown)") },
-                    minLines = 4,
-                    singleLine = false,
-                )
-                MarkdownToolbar(
-                    textFieldValue = journalTextFieldValue,
-                    onValueChange = { journalTextFieldValue = it },
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "今日想法",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Medium,
-                )
-                SecondaryAction(if (thoughtsPreviewMode) "编辑" else "预览") {
-                    thoughtsPreviewMode = !thoughtsPreviewMode
-                    if (!thoughtsPreviewMode) {
-                        thoughtsFieldValue = thoughtsFieldValue.copy(
-                            selection = TextRange(thoughtsFieldValue.text.length),
-                        )
-                    }
-                }
-            }
-
-            Text(
-                text = "记录灵感、待办、思考，后续可提炼到原则页的洞见精选。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            JournalMarkdownSection(
+                title = "内容",
+                subtitle = "正文默认保持预览，避免一进来就出现闪烁光标。",
+                textFieldValue = journalTextFieldValue,
+                onValueChange = { journalTextFieldValue = it },
+                isPreviewMode = journalPreviewMode,
+                onPreviewSelected = { journalPreviewMode = true },
+                onEditSelected = {
+                    journalPreviewMode = false
+                    journalTextFieldValue = journalTextFieldValue.copy(
+                        selection = TextRange(journalTextFieldValue.text.length),
+                    )
+                },
+                fieldLabel = "内容（支持 Markdown）",
+                placeholder = "今天发生了什么？",
+                emptyText = "还没有写内容，切到编辑开始记录。",
+                previewMinHeight = 112.dp,
+                minLines = 4,
             )
 
-            if (thoughtsPreviewMode) {
-                MarkdownPreviewCard(
-                    content = thoughtsText,
-                    modifier = Modifier.heightIn(min = 96.dp),
-                    emptyText = "还没有今日想法，切到编辑开始记录。",
-                )
-            } else {
-                androidx.compose.material3.OutlinedTextField(
-                    value = thoughtsFieldValue,
-                    onValueChange = { thoughtsFieldValue = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("今日想法（支持 Markdown）") },
-                    placeholder = { Text("- [ ] 明天先做什么\n- 一个突然想到的点子") },
-                    minLines = 3,
-                    singleLine = false,
-                )
-                MarkdownToolbar(
-                    textFieldValue = thoughtsFieldValue,
-                    onValueChange = { thoughtsFieldValue = it },
-                )
-            }
+            JournalMarkdownSection(
+                title = "今日想法",
+                subtitle = "记录灵感、待办、思考，后续可提炼到原则页的洞见精选。",
+                textFieldValue = thoughtsFieldValue,
+                onValueChange = { thoughtsFieldValue = it },
+                isPreviewMode = thoughtsPreviewMode,
+                onPreviewSelected = { thoughtsPreviewMode = true },
+                onEditSelected = {
+                    thoughtsPreviewMode = false
+                    thoughtsFieldValue = thoughtsFieldValue.copy(
+                        selection = TextRange(thoughtsFieldValue.text.length),
+                    )
+                },
+                fieldLabel = "今日想法（支持 Markdown）",
+                placeholder = "- [ ] 明天先做什么\n- 一个突然想到的点子",
+                emptyText = "还没有今日想法，切到编辑开始记录。",
+                previewMinHeight = 112.dp,
+                minLines = 3,
+            )
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1443,14 +1450,6 @@ private fun JournalScreen(
                 entryCount = journalCount,
                 hasImage = imageUri != null,
                 hasDraft = canSave,
-                onPickImage = {
-                    imagePicker.launch(
-                        androidx.activity.result.PickVisualMediaRequest(
-                            androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly,
-                        ),
-                    )
-                },
-                onRemoveImage = { imageUri = null },
                 onExport = {
                     exportLauncher.launch("life-hub-journal-${java.time.LocalDate.now()}.md")
                 },
@@ -2070,12 +2069,12 @@ private fun SettingsScreen(
     }
     val currentSettings = form.toSettings()
 
-    var readwiseOpen by rememberSaveable { mutableStateOf(uiState.settings.readwiseToken.isNotBlank()) }
-    var maimemoOpen by rememberSaveable { mutableStateOf(uiState.settings.maimemoToken.isNotBlank()) }
-    var aiOpen by rememberSaveable { mutableStateOf(uiState.settings.openAiApiKey.isNotBlank()) }
-    var telegramOpen by rememberSaveable { mutableStateOf(uiState.settings.telegramBotToken.isNotBlank()) }
-    var githubOpen by rememberSaveable { mutableStateOf(uiState.settings.githubToken.isNotBlank()) }
-    var bilibiliOpen by rememberSaveable { mutableStateOf(uiState.settings.bilibiliSessdata.isNotBlank()) }
+    var readwiseOpen by rememberSaveable { mutableStateOf(false) }
+    var maimemoOpen by rememberSaveable { mutableStateOf(false) }
+    var aiOpen by rememberSaveable { mutableStateOf(false) }
+    var telegramOpen by rememberSaveable { mutableStateOf(false) }
+    var githubOpen by rememberSaveable { mutableStateOf(false) }
+    var bilibiliOpen by rememberSaveable { mutableStateOf(false) }
     var policyOpen by rememberSaveable { mutableStateOf(false) }
 
     Column(
@@ -2228,69 +2227,35 @@ private fun SettingsScreen(
             }
         }
 
-        GlassCard {
-            SectionHeader("LAYOUT", "洞察页组件", "可单独开关每个模块，并调整展示顺序。")
-            Text(
-                text = "关闭后不会在洞察页显示；顺序会立即按你保存后的设置生效。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
-            val normalizedOrder = normalizeInsightBlockOrder(form.insightBlockOrder)
-            normalizedOrder.forEachIndexed { index, blockId ->
-                val spec = InsightBlockSpecMap[blockId] ?: return@forEachIndexed
-                val enabled = blockId !in form.hiddenInsightBlocks
-                val canMoveUp = index > 0
-                val canMoveDown = index < normalizedOrder.lastIndex
-
-                GlassCard(
-                    accent = listOf(
-                        MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f),
-                    ),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = spec.title,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                text = spec.description,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        androidx.compose.material3.Switch(
-                            checked = enabled,
-                            onCheckedChange = { checked ->
-                                form = form.copy(
-                                    hiddenInsightBlocks = if (checked) form.hiddenInsightBlocks - blockId else form.hiddenInsightBlocks + blockId,
-                                )
-                            },
-                        )
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SecondaryAction("上移", enabled = canMoveUp) {
-                            form = form.copy(
-                                insightBlockOrder = moveInsightBlock(normalizedOrder, index, index - 1),
-                            )
-                        }
-                        SecondaryAction("下移", enabled = canMoveDown) {
-                            form = form.copy(
-                                insightBlockOrder = moveInsightBlock(normalizedOrder, index, index + 1),
-                            )
-                        }
-                    }
+        val orderedInsightBlocks = resolveInsightBlockOrder(form.insightBlockOrder)
+        val hiddenInsightBlockIds = form.hiddenInsightBlocks.toSet()
+        InsightLayoutSettingsCard(
+            orderedBlocks = orderedInsightBlocks,
+            hiddenBlockIds = hiddenInsightBlockIds,
+            onMoveUp = { blockId ->
+                val updatedOrder = resolveInsightBlockOrder(form.insightBlockOrder).map { it.id }.toMutableList()
+                val index = updatedOrder.indexOf(blockId)
+                if (index > 0) {
+                    java.util.Collections.swap(updatedOrder, index, index - 1)
+                    form = form.copy(insightBlockOrder = updatedOrder)
                 }
-            }
-        }
+            },
+            onMoveDown = { blockId ->
+                val updatedOrder = resolveInsightBlockOrder(form.insightBlockOrder).map { it.id }.toMutableList()
+                val index = updatedOrder.indexOf(blockId)
+                if (index in 0 until updatedOrder.lastIndex) {
+                    java.util.Collections.swap(updatedOrder, index, index + 1)
+                    form = form.copy(insightBlockOrder = updatedOrder)
+                }
+            },
+            onVisibilityChange = { blockId, visible ->
+                val updatedOrder = resolveInsightBlockOrder(form.insightBlockOrder).map { it.id }
+                val updatedHidden = form.hiddenInsightBlocks.toMutableSet().apply {
+                    if (visible) remove(blockId) else add(blockId)
+                }
+                form = form.copy(hiddenInsightBlocks = updatedOrder.filter { it in updatedHidden })
+            },
+        )
 
         // ── Policy ──
         CollapsibleGlassCard("POLICY", "调度与保留", "本地数据保留策略", policyOpen, { policyOpen = !policyOpen }) {

@@ -365,7 +365,7 @@ internal data class SettingsForm(
     val midTermGoal: String,
     val longTermGoal: String,
     val insightBlockOrder: List<String>,
-    val hiddenInsightBlocks: Set<String>,
+    val hiddenInsightBlocks: List<String>,
     val syncIntervalHours: String,
     val periodicSyncEnabled: Boolean,
     val retentionDays: String,
@@ -375,10 +375,6 @@ internal data class SettingsForm(
     val bilibiliSessdata: String,
 ) {
     fun toSettings(): AppSettings {
-        val normalizedInsightOrder = (insightBlockOrder.filter { it in Defaults.InsightBlockOrder } + Defaults.InsightBlockOrder)
-            .distinct()
-        val normalizedHiddenBlocks = hiddenInsightBlocks.filter { it in Defaults.InsightBlockOrder }.toSet()
-
         return AppSettings(
             readwiseToken = readwiseToken.trim(),
             readwiseWindowDays = readwiseWindowDays.toIntOrNull() ?: Defaults.ReadwiseWindowDays,
@@ -408,8 +404,8 @@ internal data class SettingsForm(
             shortTermGoal = shortTermGoal.trim(),
             midTermGoal = midTermGoal.trim(),
             longTermGoal = longTermGoal.trim(),
-            insightBlockOrder = normalizedInsightOrder,
-            hiddenInsightBlocks = normalizedHiddenBlocks,
+            insightBlockOrder = insightBlockOrder,
+            hiddenInsightBlocks = hiddenInsightBlocks,
             syncIntervalHours = syncIntervalHours.toIntOrNull() ?: 6,
             periodicSyncEnabled = periodicSyncEnabled,
             retentionDays = retentionDays.toIntOrNull() ?: 3,
@@ -451,8 +447,8 @@ internal data class SettingsForm(
                 shortTermGoal = settings.shortTermGoal,
                 midTermGoal = settings.midTermGoal,
                 longTermGoal = settings.longTermGoal,
-                insightBlockOrder = (settings.insightBlockOrder.filter { it in Defaults.InsightBlockOrder } + Defaults.InsightBlockOrder).distinct(),
-                hiddenInsightBlocks = settings.hiddenInsightBlocks.filter { it in Defaults.InsightBlockOrder }.toSet(),
+                insightBlockOrder = settings.insightBlockOrder,
+                hiddenInsightBlocks = settings.hiddenInsightBlocks,
                 syncIntervalHours = settings.syncIntervalHours.toString(),
                 periodicSyncEnabled = settings.periodicSyncEnabled,
                 retentionDays = settings.retentionDays.toString(),

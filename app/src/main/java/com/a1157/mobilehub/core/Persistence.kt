@@ -91,6 +91,9 @@ interface JournalDao {
     @Query("SELECT * FROM journal_entries WHERE dateKey = :dateKey LIMIT 1")
     fun observeByDate(dateKey: String): Flow<JournalEntryEntity?>
 
+    @Query("SELECT * FROM journal_entries ORDER BY dateKey DESC")
+    fun observeAll(): Flow<List<JournalEntryEntity>>
+
     @Query("SELECT * FROM journal_entries ORDER BY dateKey DESC LIMIT :limit")
     fun observeRecent(limit: Int): Flow<List<JournalEntryEntity>>
 
@@ -235,6 +238,8 @@ class SnapshotStore(
 class JournalStore(private val dao: JournalDao) {
 
     fun observeByDate(dateKey: String): Flow<JournalEntryEntity?> = dao.observeByDate(dateKey)
+
+    fun observeAll(): Flow<List<JournalEntryEntity>> = dao.observeAll()
 
     fun observeRecent(limit: Int = 30): Flow<List<JournalEntryEntity>> = dao.observeRecent(limit)
 

@@ -75,38 +75,31 @@ fun MarkdownToolbar(
                 width = 1.dp,
                 brush = Brush.linearGradient(
                     listOf(
-                        colorScheme.primary.copy(alpha = 0.20f),
-                        colorScheme.secondary.copy(alpha = 0.12f),
-                        colorScheme.tertiary.copy(alpha = 0.20f),
+                        colorScheme.primary.copy(alpha = 0.16f),
+                        colorScheme.secondary.copy(alpha = 0.10f),
+                        colorScheme.tertiary.copy(alpha = 0.16f),
                     ),
                 ),
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(18.dp),
             )
             .background(
-                color = colorScheme.surfaceVariant.copy(alpha = 0.16f),
-                shape = RoundedCornerShape(24.dp),
+                color = colorScheme.surfaceVariant.copy(alpha = 0.14f),
+                shape = RoundedCornerShape(18.dp),
             )
-            .padding(horizontal = 14.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(horizontal = 10.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-                text = "FORMAT",
-                style = MaterialTheme.typography.labelLarge,
-                color = colorScheme.secondary,
-            )
-            Text(
-                text = "轻点插入 Markdown，让记录像整理过的手账一样干净。",
-                style = MaterialTheme.typography.bodySmall,
-                color = colorScheme.onSurfaceVariant,
-            )
-        }
+        Text(
+            text = "Markdown 快捷格式",
+            style = MaterialTheme.typography.labelMedium,
+            color = colorScheme.onSurfaceVariant,
+        )
 
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             tools.forEach { tool ->
                 MarkdownToolChip(
@@ -129,13 +122,13 @@ private fun MarkdownToolChip(
 ) {
     Column(
         modifier = Modifier
-            .widthIn(min = 78.dp)
-            .clip(RoundedCornerShape(20.dp))
+            .widthIn(min = 64.dp)
+            .clip(RoundedCornerShape(16.dp))
             .background(tint.copy(alpha = 0.10f))
-            .border(1.dp, tint.copy(alpha = 0.20f), RoundedCornerShape(20.dp))
+            .border(1.dp, tint.copy(alpha = 0.18f), RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(1.dp),
     ) {
         Text(
             text = symbol,

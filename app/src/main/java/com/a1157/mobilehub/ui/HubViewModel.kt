@@ -128,7 +128,7 @@ class HubViewModel(application: Application) : AndroidViewModel(application) {
             container.snapshotStore.observeRecentLogs(),
         ) { settings, latest, recent, logs -> arrayOf<Any?>(settings, latest, recent, logs) },
         combine(
-            container.journalStore.observeRecent(30),
+            container.journalStore.observeAll(),
             container.journalStore.observeMoodRange(monthStart, monthEnd),
             container.journalStore.observeCount(),
             container.principleStore.observeAll(),
@@ -412,7 +412,7 @@ class HubViewModel(application: Application) : AndroidViewModel(application) {
      */
     suspend fun exportJournalMarkdown(): String {
         val moodLabels = listOf("", "😠 很差", "😔 低落", "😐 一般", "😊 不错", "🤩 很好")
-        val entries = container.journalStore.observeRecent(9999).first()
+        val entries = container.journalStore.observeAll().first()
         return buildString {
             appendLine("# Life Hub Journal Export")
             appendLine()
