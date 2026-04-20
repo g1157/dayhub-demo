@@ -9,10 +9,7 @@ import android.provider.Settings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.Instant
-import java.time.ZoneId
 import java.time.ZonedDateTime
-
-private val UsageZoneId: ZoneId = ZoneId.of("Asia/Shanghai")
 
 private data class BucketAccumulator(
     val durationsByPackage: MutableMap<String, Long> = mutableMapOf(),
@@ -47,13 +44,14 @@ class UsageStatsRepository(
     suspend fun queryTodayUsage(limit: Int): UsageSnapshot = withContext(Dispatchers.IO) {
         if (!hasUsageAccess()) return@withContext UsageSnapshot()
 
-        val now = ZonedDateTime.now(UsageZoneId)
-        val start = now.toLocalDate().atStartOfDay(UsageZoneId).toInstant().toEpochMilli()
+        val now = ZonedDateTime.now(AppZoneId)
+        val logicalToday = logicalDateAt(now)
+        val start = logicalDayStartEpochMs(logicalToday)
         queryRangeUsage(
             manager = usageStatsManager(),
             startEpochMs = start,
             endEpochMs = System.currentTimeMillis(),
-            dateKey = now.toLocalDate().toString(),
+            dateKey = logicalToday.toString(),
             limit = limit,
         )
     }
@@ -65,15 +63,16 @@ class UsageStatsRepository(
         if (!hasUsageAccess()) return@withContext UsageWeekSnapshot()
 
         val manager = usageStatsManager()
-        val now = ZonedDateTime.now(UsageZoneId)
+        val now = ZonedDateTime.now(AppZoneId)
+        val logicalToday = logicalDateAt(now)
         val safeDays = days.coerceAtLeast(1)
         val daySnapshots = (safeDays - 1 downTo 0).map { offset ->
-            val day = now.toLocalDate().minusDays(offset.toLong())
-            val start = day.atStartOfDay(UsageZoneId).toInstant().toEpochMilli()
+            val day = logicalToday.minusDays(offset.toLong())
+            val start = logicalDayStartEpochMs(day)
             val end = if (offset == 0) {
                 System.currentTimeMillis()
             } else {
-                day.plusDays(1).atStartOfDay(UsageZoneId).toInstant().toEpochMilli()
+                logicalDayStartEpochMs(day.plusDays(1))
             }
             queryRangeUsage(
                 manager = manager,
@@ -85,7 +84,7 @@ class UsageStatsRepository(
         }
 
         UsageWeekSnapshot(
-            selectedDateKey = now.toLocalDate().toString(),
+            selectedDateKey = logicalToday.toString(),
             days = daySnapshots,
         )
     }
@@ -307,7 +306,7 @@ class UsageStatsRepository(
 
         var cursor = startEpochMs
         while (cursor < endEpochMs) {
-            val cursorTime = Instant.ofEpochMilli(cursor).atZone(UsageZoneId)
+            val cursorTime = Instant.ofEpochMilli(cursor).atZone(AppZoneId)
             val bucketEnd = cursorTime.plusHours(1).withMinute(0).withSecond(0).withNano(0)
                 .toInstant()
                 .toEpochMilli()
@@ -326,7 +325,7 @@ class UsageStatsRepository(
     }
 
     private fun hourOf(epochMs: Long): Int {
-        return Instant.ofEpochMilli(epochMs).atZone(UsageZoneId).hour
+        return Instant.ofEpochMilli(epochMs).atZone(AppZoneId).hour
     }
 
     private fun appLabelFor(packageName: String): String {

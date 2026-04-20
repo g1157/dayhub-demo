@@ -9,9 +9,6 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 
 @Serializable
 data class BilibiliHistoryItem(
@@ -50,7 +47,6 @@ class BilibiliRepository(
 ) {
     companion object {
         private const val HISTORY_URL = "https://api.bilibili.com/x/web-interface/history/cursor"
-        private val ZONE_ID = ZoneId.of("Asia/Shanghai")
     }
 
     /**
@@ -115,9 +111,7 @@ class BilibiliRepository(
             for (item in list) {
                 val obj = item.jsonObject
                 val itemViewAt = obj["view_at"]?.jsonPrimitive?.long ?: continue
-                val itemDateKey = Instant.ofEpochSecond(itemViewAt)
-                    .atZone(ZONE_ID)
-                    .format(DateTimeFormatter.ofPattern("yyyy-MM-dd"))
+                val itemDateKey = logicalDateKeyAt(itemViewAt * 1000L)
 
                 if (itemDateKey < startDateKey) {
                     hasMore = false

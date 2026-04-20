@@ -11,7 +11,15 @@
 | Phase 1 (P0) | [phase-1-quick-wins.md](phase-1-quick-wins.md) | 图片修复 + 睡眠文案 + Tab 性能 + 原则排序 + 小确幸 | ~5h |
 | Phase 2 (P2) | [phase-2-core-enhancements.md](phase-2-core-enhancements.md) | 睡眠算法优化 + 日记 Markdown 支持 | ~8h |
 | Phase 3 (P1+P4) | [phase-3-ai-chat-and-architecture.md](phase-3-ai-chat-and-architecture.md) | 目标迁移 + 想法架构重构 + 可配置卡片骨架 + AI 聊天小框 | ~20h |
-| Phase 4 (P3+P5) | [phase-4-advanced-features.md](phase-4-advanced-features.md) | 课表 ICS 导入 + Widget (暂缓前台精灵) | ~20h |
+| Phase 4 (P3+P5) | [phase-4-advanced-features.md](phase-4-advanced-features.md) | 课表 ICS 导入 + Widget + WebDAV 备份/恢复 (暂缓前台精灵) | ~26h |
+| Phase 5 (P1.5) | [phase-5-principle-child-and-guardrail.md](phase-5-principle-child-and-guardrail.md) | Principle 子项层 + Guardrail 执行层 + Widget/晨报接线 | ~16h |
+
+## 补充策略笔记
+
+| 文件 | 内容 |
+|------|------|
+| [product-reference-and-principle-guardrail-notes.md](product-reference-and-principle-guardrail-notes.md) | 外部产品参考（Digital Wellbeing / one sec / StayFree / Opal / ScreenZen / Widget 指南）以及 Principle 与 Guardrail 的推荐建模 |
+| [phase-5-principle-child-and-guardrail.md](phase-5-principle-child-and-guardrail.md) | Principle 不降级为规则的前提下，引入 `Experiment / Guardrail` 子项层与 Guardrail 执行引擎的详细实施方案 |
 
 ## 三方审查后的最终优先级
 
@@ -36,7 +44,7 @@ P2：做记录体验升级
 
 P3：做外部扩展
   → #4  先课表 (ICS 导入 + 今日课程卡片)
-  → 再评估空余教室
+  → WebDAV 备份/恢复（journal / image / principle / guardrail 数据出站）
 
 P4：做 AI 增强
   → #6  洞察页 AI 小问答 ("问问今天")
@@ -60,6 +68,7 @@ P5：暂缓
 | 3 | 日记 Markdown 支持 | Phase 2 | P2 | 待实施 |
 | 2+ | 睡眠分钟级算法精度优化 | Phase 2 | P2 | 待实施 |
 | 4 | 课表查询 (ICS 导入) | Phase 4 | P3 | 待实施 |
+| — | WebDAV 备份 / 恢复配置 | Phase 4 | P3 | 待实施 |
 | 6 | AI 聊天小框 ("问问今天") | Phase 3 | P4 | 待实施 |
 | 7 | 常驻前台精灵 → Widget | Phase 4 | P5 | 暂缓 |
 
@@ -77,6 +86,7 @@ P5：暂缓
 | 卡片配置模型 | stable `blockId` + 顺序列表 + hidden set | 先稳定页面骨架，再承接课程卡片、AI 入口等新增模块 |
 | AI 聊天定位 | "问问今天" 聚焦问答，非通用聊天 | 洞察页解释器，不是另一个 AI App |
 | 课表导入 | ICS 文件导入 | 通用格式，不依赖特定学校 API |
+| 云端备份 | WebDAV（用户自持存储） | 适合 journal/image/config 的通用出站备份，不绑定 GitHub 内容仓库语义 |
 | 前台精灵 | **Widget 优先**，富通知保底 | Widget 成本低、不被杀、用户自主控制 |
 
 ## 新增依赖一览
@@ -86,6 +96,7 @@ P5：暂缓
 | Phase 1 | `androidx.exifinterface:exifinterface:1.3.7` | 图片 EXIF 旋转修正 |
 | Phase 2 | `com.mikepenz:multiplatform-markdown-renderer-m3` | Markdown 渲染 |
 | Phase 4 | `androidx.glance:glance-appwidget` | 桌面 Widget |
+| Phase 4 | 无新增三方库（复用 `okhttp`） | WebDAV 的 `PROPFIND` / `MKCOL` / `PUT` / `GET` 可直接走现有 HTTP 层 |
 
 ## 数据库迁移路径
 

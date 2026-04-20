@@ -4,12 +4,9 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
-import java.time.LocalDate
-import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 
-private val ReadwiseZoneId: ZoneId = ZoneId.of("Asia/Shanghai")
 private const val ReadwiseBooksUrl = "https://readwise.io/api/v2/books/?page_size=100"
 
 class ReadwiseRepository(
@@ -24,9 +21,9 @@ class ReadwiseRepository(
         if (token.isBlank()) return ReadwiseSnapshot(sourceWindowDays = safeWindowDays)
 
         val safePageSize = pageSize.coerceIn(1, 1000)
-        val since = LocalDate.now(ReadwiseZoneId)
+        val since = logicalDateNow()
             .minusDays(safeWindowDays.toLong())
-            .toString() + "T00:00:00Z"
+            .toString() + "T04:00:00+08:00"
         val highlightsUrl = "https://readwise.io/api/v2/highlights/?" +
             "highlighted_at__gt=${URLEncoder.encode(since, StandardCharsets.UTF_8.name())}" +
             "&page_size=$safePageSize"
@@ -49,7 +46,7 @@ class ReadwiseRepository(
                     sourceUrl = json.string("readwise_url", "source_url", "url"),
                     note = json.string("note"),
                     highlightedAt = highlightedAt,
-                    highlightedDate = highlightedAt?.take(10),
+                    highlightedDate = highlightedAt?.let(::logicalDateKeyFromIso),
                 )
             }
         }
@@ -95,10 +92,10 @@ class ReadwiseRepository(
                     highlightCount = group.highlights.size,
                 )
             }
-        val todayKey = LocalDate.now(ReadwiseZoneId).toString()
+        val todayKey = logicalDateKeyNow()
 
         return ReadwiseSnapshot(
-            lastUpdated = ZonedDateTime.now(ReadwiseZoneId).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
+            lastUpdated = ZonedDateTime.now(AppZoneId).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
             sourceWindowDays = safeWindowDays,
             highlights = highlights.sortedByDescending { it.highlightedAt.orEmpty() },
             groupedHighlights = grouped,

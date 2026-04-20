@@ -3,20 +3,16 @@ package com.a1157.mobilehub.core
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import java.time.Instant
-import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-
-private val RenderZoneId: ZoneId = ZoneId.of("Asia/Shanghai")
 
 object PathTemplateRenderer {
     fun render(template: String, timestampEpochMs: Long): String {
-        val time = Instant.ofEpochMilli(timestampEpochMs).atZone(RenderZoneId)
+        val date = logicalDateAt(timestampEpochMs)
         val replacements = mapOf(
-            "{yyyy}" to time.format(DateTimeFormatter.ofPattern("yyyy")),
-            "{MM}" to time.format(DateTimeFormatter.ofPattern("MM")),
-            "{yyyy-MM}" to time.format(DateTimeFormatter.ofPattern("yyyy-MM")),
-            "{yyyy-MM-dd}" to time.format(DateTimeFormatter.ofPattern("yyyy-MM-dd")),
+            "{yyyy}" to date.format(DateTimeFormatter.ofPattern("yyyy")),
+            "{MM}" to date.format(DateTimeFormatter.ofPattern("MM")),
+            "{yyyy-MM}" to date.format(DateTimeFormatter.ofPattern("yyyy-MM")),
+            "{yyyy-MM-dd}" to date.format(DateTimeFormatter.ofPattern("yyyy-MM-dd")),
         )
 
         return replacements.entries.fold(template) { acc, (token, value) ->

@@ -12,12 +12,10 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
-import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 
-private val MaimemoZoneId: ZoneId = ZoneId.of("Asia/Shanghai")
 private const val MaimemoBaseUrl = "https://open.maimemo.com/open/api/v1"
 
 private data class MaimemoEnrichment(
@@ -130,7 +128,7 @@ class MaimemoRepository(
         )
 
         MaimemoSnapshot(
-            lastUpdated = ZonedDateTime.now(MaimemoZoneId).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
+            lastUpdated = ZonedDateTime.now(AppZoneId).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
             sourceWindowDays = safeWindowDays,
             progress = progress,
             todayItems = todayItems,
@@ -297,7 +295,7 @@ private fun selectFocusWords(
     focusLimit: Int,
     windowDays: Int,
 ): List<MaimemoFocusWord> {
-    val now = ZonedDateTime.now(MaimemoZoneId)
+    val now = ZonedDateTime.now(AppZoneId)
     val todayByVocId = todayItems.associateBy { it.vocId }
     val recordByVocId = records.associateBy { it.vocId }
     val vocIds = (todayByVocId.keys + recordByVocId.keys).toSet()
@@ -399,13 +397,13 @@ private fun buildStudyStats(
 }
 
 private fun buildDailyActivity(records: List<MaimemoStudyRecord>): List<MaimemoDailyActivity> {
-    val now = ZonedDateTime.now(MaimemoZoneId).toLocalDate()
+    val now = logicalDateNow()
     val counts = MutableList(7) { 0 }
     val keyToIndex = (0..6).associate { offset ->
         now.minusDays((6 - offset).toLong()).toString() to offset
     }
     records.forEach { record ->
-        val key = record.lastStudyDate?.take(10) ?: return@forEach
+        val key = record.lastStudyDate?.let(::logicalDateKeyFromIso) ?: return@forEach
         val index = keyToIndex[key] ?: return@forEach
         counts[index] = counts[index] + 1
     }
@@ -418,7 +416,7 @@ private fun buildDailyActivity(records: List<MaimemoStudyRecord>): List<MaimemoD
 }
 
 private fun buildNextThreeDaysQuery(): JsonObject {
-    val end = ZonedDateTime.now(MaimemoZoneId).plusDays(3)
+    val end = logicalDayStart(logicalDateNow().plusDays(4))
     return buildJsonObject {
         put("as_count", true)
         putJsonObject("next_study_date") {
@@ -435,7 +433,7 @@ private fun normalizeIsoDate(value: String?): String? {
     }.recoverCatching {
         ZonedDateTime.ofInstant(
             java.time.Instant.parse(normalized),
-            MaimemoZoneId,
+            AppZoneId,
         ).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
     }.getOrNull()
 }
@@ -456,7 +454,10 @@ private fun isWithinRecentWindow(
     windowDays: Int,
 ): Boolean {
     val parsed = runCatching { ZonedDateTime.parse(dateValue) }.getOrNull() ?: return false
-    val diff = ChronoUnit.DAYS.between(parsed.toLocalDate(), now.toLocalDate()).toInt()
+    val diff = ChronoUnit.DAYS.between(
+        logicalDateAt(parsed.toInstant(), AppZoneId),
+        logicalDateAt(now.toInstant(), AppZoneId),
+    ).toInt()
     return diff in 0..windowDays
 }
 
@@ -465,7 +466,10 @@ private fun daysUntil(
     now: ZonedDateTime,
 ): Int? {
     val parsed = runCatching { ZonedDateTime.parse(dateValue) }.getOrNull() ?: return null
-    return ChronoUnit.DAYS.between(now.toLocalDate(), parsed.toLocalDate()).toInt()
+    return ChronoUnit.DAYS.between(
+        logicalDateAt(now.toInstant(), AppZoneId),
+        logicalDateAt(parsed.toInstant(), AppZoneId),
+    ).toInt()
 }
 
 private fun trimText(value: String, maxLength: Int): String {

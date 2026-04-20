@@ -2,6 +2,7 @@ package com.a1157.mobilehub.ui
 
 import android.app.Application
 import android.content.Intent
+import java.io.FileNotFoundException
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.a1157.mobilehub.HubApplication
@@ -9,17 +10,28 @@ import com.a1157.mobilehub.core.AiConnectivityResult
 import com.a1157.mobilehub.core.AiStreamPreview
 import com.a1157.mobilehub.core.AppSettings
 import com.a1157.mobilehub.core.BilibiliSnapshot
+import com.a1157.mobilehub.core.CourseSchedule
+import com.a1157.mobilehub.core.ExperimentalWhuPageCapture
+import com.a1157.mobilehub.core.ExperimentalWhuScheduleImporter
+import com.a1157.mobilehub.core.GuardrailRuleEntity
+import com.a1157.mobilehub.core.GuardrailRuleType
+import com.a1157.mobilehub.core.GuardrailRuntimeEntity
+import com.a1157.mobilehub.core.GuardrailTriggerSource
 import com.a1157.mobilehub.core.GithubProbeResult
 import com.a1157.mobilehub.core.HubModule
 import com.a1157.mobilehub.core.JournalEntryEntity
 import com.a1157.mobilehub.core.JournalMoodSummary
+import com.a1157.mobilehub.core.PrincipleChildEntity
+import com.a1157.mobilehub.core.PrincipleChildKind
 import com.a1157.mobilehub.core.PrincipleEntity
 import com.a1157.mobilehub.core.ScreenEvent
 import com.a1157.mobilehub.core.SyncLogRecord
 import com.a1157.mobilehub.core.SyncSnapshot
 import com.a1157.mobilehub.core.SyncTrigger
+import com.a1157.mobilehub.widget.HubWidgetUpdater
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
@@ -32,6 +44,22 @@ data class ModuleUiStatus(
     val lastFinishedAtEpochMs: Long? = null,
     val lastSuccess: Boolean? = null,
     val marksSummaryStale: Boolean = false,
+)
+
+data class GuardrailOverviewUi(
+    val principleId: Long,
+    val principleContent: String,
+    val childId: Long,
+    val childTitle: String,
+    val childNote: String,
+    val ruleId: Long,
+    val ruleType: GuardrailRuleType,
+    val packageName: String,
+    val status: String,
+    val message: String,
+    val observedMs: Long,
+    val observedLaunchCount: Int,
+    val lastTriggeredAtEpochMs: Long?,
 )
 
 data class HubUiState(
@@ -56,6 +84,11 @@ data class HubUiState(
     val journalCount: Int = 0,
     // Principles
     val principles: List<PrincipleEntity> = emptyList(),
+    val principleChildren: List<PrincipleChildEntity> = emptyList(),
+    val guardrailRules: List<GuardrailRuleEntity> = emptyList(),
+    val guardrailRuntimes: List<GuardrailRuntimeEntity> = emptyList(),
+    val topGuardrail: GuardrailOverviewUi? = null,
+    val courseSchedule: CourseSchedule = CourseSchedule(),
     // Bilibili
     val bilibiliSnapshot: BilibiliSnapshot? = null,
 ) {
@@ -88,6 +121,7 @@ class HubViewModel(application: Application) : AndroidViewModel(application) {
     ))
     private val testState = MutableStateFlow(TestUiState())
     private val bilibiliState = MutableStateFlow<BilibiliSnapshot?>(null)
+    private val courseScheduleState = MutableStateFlow(container.courseStore.current())
     private val todayScreenEventsState = MutableStateFlow<List<ScreenEvent>>(emptyList())
 
     private data class DataStoreState(
@@ -99,11 +133,14 @@ class HubViewModel(application: Application) : AndroidViewModel(application) {
         val monthMoods: List<JournalMoodSummary> = emptyList(),
         val journalCount: Int = 0,
         val principles: List<PrincipleEntity> = emptyList(),
+        val principleChildren: List<PrincipleChildEntity> = emptyList(),
+        val guardrailRules: List<GuardrailRuleEntity> = emptyList(),
+        val guardrailRuntimes: List<GuardrailRuntimeEntity> = emptyList(),
     )
 
     // Query a full year of mood data so calendar can browse any month
     private fun moodQueryRange(): Pair<String, String> {
-        val now = java.time.LocalDate.now()
+        val now = com.a1157.mobilehub.core.logicalDateNow()
         val start = now.minusYears(1).withDayOfMonth(1).toString()
         val end = now.withDayOfMonth(now.lengthOfMonth()).toString()
         return start to end
@@ -116,6 +153,28 @@ class HubViewModel(application: Application) : AndroidViewModel(application) {
     init {
         viewModelScope.launch {
             migrateGoalsFromSettings()
+        }
+        viewModelScope.launch {
+            container.courseStore.scheduleFlow.collect { schedule ->
+                courseScheduleState.value = schedule
+            }
+        }
+        viewModelScope.launch {
+            combine(
+                combine(
+                    container.settingsStore.settingsFlow,
+                    container.snapshotStore.observeLatestSnapshot(),
+                    container.courseStore.scheduleFlow,
+                ) { _, _, _ -> Unit },
+                combine(
+                    container.principleChildStore.observeAll(),
+                    container.guardrailRuleStore.observeAll(),
+                    container.guardrailRuntimeStore.observeAll(),
+                ) { _, _, _ -> Unit },
+            ) { _, _ -> Unit }
+                .collect {
+                    HubWidgetUpdater.updateAll(getApplication())
+                }
         }
         refreshTodayScreenEvents()
     }
@@ -133,7 +192,12 @@ class HubViewModel(application: Application) : AndroidViewModel(application) {
             container.journalStore.observeCount(),
             container.principleStore.observeAll(),
         ) { journal, moods, count, principles -> arrayOf<Any?>(journal, moods, count, principles) },
-    ) { sync, extra ->
+        combine(
+            container.principleChildStore.observeAll(),
+            container.guardrailRuleStore.observeAll(),
+            container.guardrailRuntimeStore.observeAll(),
+        ) { children, rules, runtimes -> arrayOf<Any?>(children, rules, runtimes) },
+    ) { sync, extra, guardrail ->
         @Suppress("UNCHECKED_CAST")
         DataStoreState(
             settings = sync[0] as AppSettings,
@@ -144,16 +208,35 @@ class HubViewModel(application: Application) : AndroidViewModel(application) {
             monthMoods = extra[1] as List<JournalMoodSummary>,
             journalCount = extra[2] as Int,
             principles = extra[3] as List<PrincipleEntity>,
+            principleChildren = guardrail[0] as List<PrincipleChildEntity>,
+            guardrailRules = guardrail[1] as List<GuardrailRuleEntity>,
+            guardrailRuntimes = guardrail[2] as List<GuardrailRuntimeEntity>,
         )
     }
 
     val uiState = combine(
-        dataStoreState,
-        syncState,
-        testState,
-        bilibiliState,
+        combine(
+            dataStoreState,
+            syncState,
+            testState,
+            bilibiliState,
+            courseScheduleState,
+        ) { data, sync, test, bilibili, courseSchedule ->
+            arrayOf(data, sync, test, bilibili, courseSchedule)
+        },
         todayScreenEventsState,
-    ) { data, sync, test, bilibili, screenEvents ->
+    ) { combined, screenEvents ->
+        val data = combined[0] as DataStoreState
+        val sync = combined[1] as SyncUiState
+        val test = combined[2] as TestUiState
+        val bilibili = combined[3] as BilibiliSnapshot?
+        val courseSchedule = combined[4] as CourseSchedule
+        val topGuardrail = buildTopGuardrailOverview(
+            principles = data.principles,
+            children = data.principleChildren,
+            rules = data.guardrailRules,
+            runtimes = data.guardrailRuntimes,
+        )
         HubUiState(
             settings = data.settings,
             latestSnapshot = data.latestSnapshot,
@@ -174,6 +257,11 @@ class HubViewModel(application: Application) : AndroidViewModel(application) {
             monthMoods = data.monthMoods,
             journalCount = data.journalCount,
             principles = data.principles,
+            principleChildren = data.principleChildren,
+            guardrailRules = data.guardrailRules,
+            guardrailRuntimes = data.guardrailRuntimes,
+            topGuardrail = topGuardrail,
+            courseSchedule = courseSchedule,
             bilibiliSnapshot = bilibili,
         )
     }.stateIn(
@@ -370,6 +458,32 @@ class HubViewModel(application: Application) : AndroidViewModel(application) {
 
     // ── Journal ─────────────────────────────────────────────────────────────────
 
+    /**
+     * Persist a freshly picked image URI into internal storage immediately and
+     * return the absolute local path. Prevents transient content:// URI
+     * permissions from expiring while the user is still editing.
+     */
+    suspend fun importJournalImage(uri: android.net.Uri): String? {
+        return runCatching { container.imageStorage.saveImage(uri) }.getOrNull()
+    }
+
+    /**
+     * Delete a managed local image file only if it is not referenced by any
+     * journal entry. Safe to call for both the previous editor selection and
+     * the case where the user discards an unsaved pick.
+     */
+    fun cleanupOrphanJournalImage(path: String?) {
+        if (path.isNullOrBlank() || !path.startsWith("/")) return
+        viewModelScope.launch {
+            val used = container.journalStore.observeAll().first()
+                .mapNotNull { it.imageUri }
+                .toSet()
+            if (path !in used) {
+                container.imageStorage.deleteImage(path)
+            }
+        }
+    }
+
     fun saveJournalEntry(
         dateKey: String,
         mood: Int,
@@ -382,13 +496,15 @@ class HubViewModel(application: Application) : AndroidViewModel(application) {
             val existing = container.journalStore.getByDate(dateKey)
             val previousImage = existing?.imageUri
 
-            // If it's a new content:// URI, copy into internal storage (best-effort).
+            // If it's a new content:// URI, copy into internal storage.
+            // On failure, never persist the transient content:// URI — it will
+            // expire once the process dies and leave the journal with a
+            // permanently broken image reference.
             val finalImage = if (imageUri != null && imageUri.startsWith("content://")) {
                 runCatching {
                     container.imageStorage.saveImage(android.net.Uri.parse(imageUri))
                 }.getOrElse {
-                    // Degrade gracefully: keep original URI if copy fails.
-                    imageUri
+                    previousImage
                 }
             } else {
                 imageUri
@@ -480,13 +596,113 @@ class HubViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun addPrincipleChild(principleId: Long, kind: PrincipleChildKind, title: String, note: String) {
+        viewModelScope.launch {
+            when (kind) {
+                PrincipleChildKind.EXPERIMENT -> container.principleChildStore.addExperiment(principleId, title, note)
+                PrincipleChildKind.GUARDRAIL -> container.principleChildStore.addGuardrail(principleId, title, note)
+            }
+        }
+    }
+
+    fun updatePrincipleChild(id: Long, title: String, note: String) {
+        viewModelScope.launch {
+            val sortOrder = container.principleChildStore.getById(id)?.sortOrder ?: 0
+            container.principleChildStore.update(id, title, note, sortOrder)
+        }
+    }
+
+    fun deletePrincipleChild(id: Long) {
+        viewModelScope.launch {
+            container.principleChildStore.delete(id)
+        }
+    }
+
+    fun togglePrincipleChild(id: Long) {
+        viewModelScope.launch {
+            container.principleChildStore.toggleActive(id)
+        }
+    }
+
+    fun addGuardrailRule(
+        childId: Long,
+        targetPackageName: String,
+        ruleType: GuardrailRuleType,
+        thresholdMs: Long? = null,
+        thresholdLaunchCount: Int? = null,
+        windowStartMinuteOfDay: Int? = null,
+        windowEndMinuteOfDay: Int? = null,
+        cooldownMinutes: Int = 30,
+    ) {
+        viewModelScope.launch {
+            container.guardrailRuleStore.add(
+                childId = childId,
+                targetPackageName = targetPackageName,
+                ruleType = ruleType,
+                thresholdMs = thresholdMs,
+                thresholdLaunchCount = thresholdLaunchCount,
+                windowStartMinuteOfDay = windowStartMinuteOfDay,
+                windowEndMinuteOfDay = windowEndMinuteOfDay,
+                cooldownMinutes = cooldownMinutes,
+            )
+        }
+    }
+
+    fun updateGuardrailRule(
+        id: Long,
+        targetPackageName: String,
+        ruleType: GuardrailRuleType,
+        thresholdMs: Long? = null,
+        thresholdLaunchCount: Int? = null,
+        windowStartMinuteOfDay: Int? = null,
+        windowEndMinuteOfDay: Int? = null,
+        cooldownMinutes: Int = 30,
+    ) {
+        viewModelScope.launch {
+            container.guardrailRuleStore.update(
+                id = id,
+                targetPackageName = targetPackageName,
+                ruleType = ruleType,
+                thresholdMs = thresholdMs,
+                thresholdLaunchCount = thresholdLaunchCount,
+                windowStartMinuteOfDay = windowStartMinuteOfDay,
+                windowEndMinuteOfDay = windowEndMinuteOfDay,
+                cooldownMinutes = cooldownMinutes,
+            )
+        }
+    }
+
+    fun deleteGuardrailRule(id: Long) {
+        viewModelScope.launch {
+            container.guardrailRuleStore.delete(id)
+        }
+    }
+
+    fun toggleGuardrailRule(id: Long, enabled: Boolean) {
+        viewModelScope.launch {
+            container.guardrailRuleStore.setEnabled(id, enabled)
+        }
+    }
+
+    fun runGuardrailCheckNow() {
+        viewModelScope.launch {
+            val result = container.guardrailEngine.runOnce(GuardrailTriggerSource.MANUAL_SYNC)
+            val message = when {
+                result.evaluatedRules == 0 -> "没有可评估的 Guardrail"
+                result.violatedRules > 0 -> "Guardrail 检查完成：${result.violatedRules} 条触发，${result.notifiedRules} 条已通知"
+                else -> "Guardrail 检查完成：${result.evaluatedRules} 条已评估，未发现违规"
+            }
+            syncState.update { it.copy(statusMessage = message) }
+        }
+    }
+
     // ── Bilibili ────────────────────────────────────────────────────────────────
 
     fun refreshBilibili() {
         viewModelScope.launch {
             val settings = container.settingsStore.current()
             if (settings.bilibiliSessdata.isBlank()) return@launch
-            val today = java.time.LocalDate.now()
+            val today = com.a1157.mobilehub.core.logicalDateNow()
             val startDate = today.minusDays(6).toString()
             val endDate = today.toString()
             val result = runCatching {
@@ -495,6 +711,60 @@ class HubViewModel(application: Application) : AndroidViewModel(application) {
                 BilibiliSnapshot(lastUpdated = endDate)
             }
             bilibiliState.value = result
+        }
+    }
+
+    fun importCourseSchedule(uri: android.net.Uri) {
+        viewModelScope.launch {
+            val content = runCatching {
+                getApplication<Application>().contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                    ?: throw FileNotFoundException("无法读取所选课表文件")
+            }.getOrElse {
+                syncState.update { state -> state.copy(statusMessage = "导入失败: ${it.message ?: "无法读取文件"}") }
+                return@launch
+            }
+
+            val schedule = runCatching {
+                container.courseStore.importFromIcs(content)
+            }.getOrElse {
+                syncState.update { state -> state.copy(statusMessage = "导入失败: ${it.message ?: "课表解析失败"}") }
+                return@launch
+            }
+
+            val currentSettings = container.settingsStore.current()
+            if (currentSettings.semesterStartDate.isBlank() && schedule.inferredSemesterStart.isNotBlank()) {
+                container.settingsStore.save(currentSettings.copy(semesterStartDate = schedule.inferredSemesterStart))
+            }
+            syncState.update {
+                it.copy(statusMessage = "课表已导入：${schedule.courses.size} 节课")
+            }
+        }
+    }
+
+    fun importExperimentalWhuSchedule(capture: ExperimentalWhuPageCapture) {
+        viewModelScope.launch {
+            val schedule = runCatching {
+                ExperimentalWhuScheduleImporter.import(capture)
+            }.getOrElse {
+                syncState.update { state -> state.copy(statusMessage = "武大导入失败: ${it.message ?: "未识别到课表"}") }
+                return@launch
+            }
+
+            container.courseStore.save(schedule)
+            val currentSettings = container.settingsStore.current()
+            if (currentSettings.semesterStartDate.isBlank() && schedule.inferredSemesterStart.isNotBlank()) {
+                container.settingsStore.save(currentSettings.copy(semesterStartDate = schedule.inferredSemesterStart))
+            }
+            syncState.update {
+                it.copy(statusMessage = "武大实验性课表已导入：${schedule.courses.size} 节课")
+            }
+        }
+    }
+
+    fun clearCourseSchedule() {
+        viewModelScope.launch {
+            container.courseStore.clear()
+            syncState.update { it.copy(statusMessage = "课表已清空") }
         }
     }
 
@@ -514,9 +784,9 @@ class HubViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshTodayScreenEvents() {
         viewModelScope.launch {
-            val now = java.time.ZonedDateTime.now(java.time.ZoneId.of("Asia/Shanghai"))
-            val startMs = now.toLocalDate().minusDays(1).atTime(12, 0)
-                .atZone(now.zone)
+            val logicalToday = com.a1157.mobilehub.core.logicalDateNow()
+            val startMs = logicalToday.minusDays(1).atTime(12, 0)
+                .atZone(com.a1157.mobilehub.core.AppZoneId)
                 .toInstant()
                 .toEpochMilli()
             val endMs = System.currentTimeMillis()
@@ -524,6 +794,47 @@ class HubViewModel(application: Application) : AndroidViewModel(application) {
                 container.usageStatsRepository.queryScreenEvents(startMs, endMs)
             }.getOrDefault(emptyList())
         }
+    }
+}
+
+private fun buildTopGuardrailOverview(
+    principles: List<PrincipleEntity>,
+    children: List<PrincipleChildEntity>,
+    rules: List<GuardrailRuleEntity>,
+    runtimes: List<GuardrailRuntimeEntity>,
+): GuardrailOverviewUi? {
+    val topRuntime = runtimes.maxWithOrNull(
+        compareByDescending<GuardrailRuntimeEntity> { guardrailStatusRank(it.currentStatus) }
+            .thenByDescending { it.lastTriggeredAtEpochMs ?: 0L }
+            .thenByDescending { it.lastEvaluatedAtEpochMs },
+    ) ?: return null
+    val rule = rules.firstOrNull { it.id == topRuntime.ruleId } ?: return null
+    val child = children.firstOrNull { it.id == rule.childId } ?: return null
+    val principle = principles.firstOrNull { it.id == child.principleId } ?: return null
+    val ruleType = GuardrailRuleType.entries.firstOrNull { it.name.lowercase() == rule.ruleType }
+        ?: GuardrailRuleType.DAILY_LIMIT_MS
+    return GuardrailOverviewUi(
+        principleId = principle.id,
+        principleContent = principle.content,
+        childId = child.id,
+        childTitle = child.title,
+        childNote = child.note,
+        ruleId = rule.id,
+        ruleType = ruleType,
+        packageName = rule.targetPackageName,
+        status = topRuntime.currentStatus,
+        message = topRuntime.currentMessage,
+        observedMs = topRuntime.currentObservedMs,
+        observedLaunchCount = topRuntime.currentObservedLaunchCount,
+        lastTriggeredAtEpochMs = topRuntime.lastTriggeredAtEpochMs,
+    )
+}
+
+private fun guardrailStatusRank(status: String): Int {
+    return when (status) {
+        "violated" -> 2
+        "warning" -> 1
+        else -> 0
     }
 }
 

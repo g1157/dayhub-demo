@@ -94,6 +94,7 @@ data class AppSettings(
     val longTermGoal: String = "",
     val insightBlockOrder: List<String> = emptyList(),
     val hiddenInsightBlocks: List<String> = emptyList(),
+    val semesterStartDate: String = "",
     val syncIntervalHours: Int = 6,
     val periodicSyncEnabled: Boolean = true,
     val retentionDays: Int = 3,

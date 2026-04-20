@@ -1,8 +1,8 @@
 # Phase 4: Advanced Features (P3 + P5)
 
-> 预估工作量: ~20h | 优先级: 中低 | 前置: Phase 2 完成（Phase 3 非必须）
+> 预估工作量: ~26h | 优先级: 中低 | 前置: Phase 2 完成（Phase 3 非必须）
 >
-> 包含: #4 课表导入 (P3) · #7 常驻前台精灵 (P5, 暂缓)
+> 包含: #4 课表导入 (P3) · WebDAV 备份/恢复 (P3) · #7 常驻前台精灵 (P5, 暂缓)
 >
 > **来自多模型审查的共识**: 前台精灵（悬浮球/overlay）ROI 明显不如课表接入和 Widget。三方一致建议：
 > - 课表先做，和洞察页自然融合
@@ -648,3 +648,221 @@ Phase 4 总计改动文件:
 5. feat: add today's courses card in insights screen
 6. (optional) feat: add Glance home screen widget
 ```
+
+---
+
+## 4.3 WebDAV 备份 / 恢复
+
+> 定位：**用户自持存储的结构化备份通道**。它和 GitHub 每日总结不是同一件事。GitHub 继续承担“可读日报/周报输出”，WebDAV 负责“App 状态与资产备份/恢复”。
+
+### 为什么值得加入计划
+
+当前项目已经有多类本地资产：
+
+- `journal_entries`
+- `principles`
+- 后续新增的 `principle_children / guardrail_*`
+- 本地图片文件
+- `sync_snapshots / sync_logs`（可选）
+
+现有 GitHub 同步更适合：
+
+- 可读 Markdown
+- 对外展示 / 自己回看
+
+它不适合直接承担：
+
+- 图片与内部 JSON/DB 资产的冷备份
+- 配置迁移
+- 恢复到新设备
+
+所以 WebDAV 的职责应明确为：
+
+1. **备份**
+2. **恢复**
+3. **设备迁移**
+
+而不是替代 GitHub 输出。
+
+### 优先级判断
+
+我建议把它放在 **P3 外部扩展**，和课表同层，但顺序排在课表之后。
+
+原因：
+
+- 它不是闭环的第一优先级
+- 但一旦 Journal / Guardrail / 图片都开始变多，备份价值会快速上升
+- 它比“更多 AI 花样”更接近长期可持续使用
+
+### 设计目标
+
+- 用户可配置 WebDAV 服务器
+- 手动触发一次完整备份
+- 可选定时备份
+- 可恢复到本机
+- 支持“只备份结构化数据”或“连图片一起备份”
+
+### 配置字段
+
+建议在 `AppSettings` 中新增：
+
+```kotlin
+val webdavEnabled: Boolean = false
+val webdavBaseUrl: String = ""
+val webdavUsername: String = ""
+val webdavPassword: String = ""
+val webdavBasePath: String = "life-hub"
+val webdavAutoBackupEnabled: Boolean = false
+val webdavBackupImages: Boolean = true
+val webdavBackupRetentionCount: Int = 14
+```
+
+#### 字段说明
+
+- `webdavBaseUrl`: 例如 `https://dav.example.com/remote.php/dav/files/name/`
+- `webdavBasePath`: Life Hub 在该 WebDAV 根目录下的子路径
+- `webdavAutoBackupEnabled`: 是否允许后台周期备份
+- `webdavBackupImages`: 是否把日记图片一起打包上传
+- `webdavBackupRetentionCount`: 保留最近 N 份备份
+
+### 备份内容设计
+
+#### 必备
+
+- `journal_entries.json`
+- `principles.json`
+- `principle_children.json`
+- `guardrail_rules.json`
+- `guardrail_runtime.json`
+- `guardrail_events.json`
+- `settings_redacted.json`（只保留非敏感偏好）
+- `manifest.json`
+
+#### 可选
+
+- `images/`
+- `sync_snapshots.json`
+- `sync_logs.json`
+
+### 目录建议
+
+```text
+life-hub/
+  backups/
+    2026-04-20T22-30-00+08-00/
+      manifest.json
+      journal_entries.json
+      principles.json
+      principle_children.json
+      guardrail_rules.json
+      guardrail_runtime.json
+      guardrail_events.json
+      settings_redacted.json
+      images/
+        2026-04-18-xxx.jpg
+```
+
+### `manifest.json` 建议字段
+
+```json
+{
+  "appVersion": "0.2.0",
+  "schemaVersion": 5,
+  "exportedAt": "2026-04-20T22:30:00+08:00",
+  "includesImages": true,
+  "counts": {
+    "journalEntries": 120,
+    "principles": 18,
+    "principleChildren": 9,
+    "guardrailRules": 4,
+    "guardrailEvents": 62
+  }
+}
+```
+
+### 技术方案
+
+#### HTTP 方法
+
+复用现有 `okhttp` 即可，不需要额外引库：
+
+- `PROPFIND`: 检查目录/列目录（可选）
+- `MKCOL`: 创建目录
+- `PUT`: 上传 JSON 和图片
+- `GET`: 下载恢复
+- `DELETE`: 清理旧备份（可选）
+
+#### 新增组件
+
+- `WebDavRepository`
+- `BackupComposer`
+- `RestoreCoordinator`
+- `WebDavBackupWorker`
+
+### 恢复策略
+
+#### P3 第一版只做“整包恢复”
+
+- 先下载某个备份目录
+- 解析 `manifest.json`
+- 校验 schemaVersion
+- 覆盖本地数据库与图片
+
+#### 暂不做
+
+- 细粒度合并恢复
+- 单条 journal 级 diff merge
+- 多设备并发冲突解决
+
+### 设置页入口
+
+建议在 Settings 中新增一个 `BACKUP` 分组：
+
+```kotlin
+SectionHeader("BACKUP", "备份", "WebDAV 云端备份/恢复")
+
+ToggleRow(
+    title = "启用 WebDAV",
+    summary = "把 Life Hub 数据备份到你自己的 WebDAV 存储。",
+    ...
+)
+```
+
+至少需要的按钮：
+
+- `测试连接`
+- `立即备份`
+- `查看最近备份`
+- `从备份恢复`
+
+### 与 GitHub 输出的边界
+
+#### GitHub 继续负责
+
+- 每日总结 Markdown
+- 周叙事
+- 可读产物
+
+#### WebDAV 负责
+
+- 结构化状态冷备份
+- 图片
+- 设备迁移
+- 崩溃后恢复
+
+### 验收标准
+
+- [ ] Settings 可配置 WebDAV 基本参数
+- [ ] 可测试连接并给出 HTTP 级错误信息
+- [ ] 可手动上传一份完整备份
+- [ ] 可选是否包含图片
+- [ ] 可从最近一份备份恢复
+- [ ] 保留最近 N 份备份
+- [ ] GitHub 每日总结与 WebDAV 备份职责不混淆
+
+### 建议提交拆分
+
+1. feat: add webdav backup settings and connection test
+2. feat: export structured life-hub backup to webdav
+3. feat: add webdav restore flow
+4. feat: add periodic webdav backup worker

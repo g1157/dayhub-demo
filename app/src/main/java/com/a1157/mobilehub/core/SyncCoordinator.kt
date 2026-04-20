@@ -3,11 +3,6 @@ package com.a1157.mobilehub.core
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.firstOrNull
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-
-private val SyncZoneId: ZoneId = ZoneId.of("Asia/Shanghai")
 
 class SyncCoordinator(
     private val settingsStore: SecureSettingsStore,
@@ -581,9 +576,7 @@ class SyncCoordinator(
     }
 
     private fun currentDateKey(epochMs: Long): String {
-        return Instant.ofEpochMilli(epochMs)
-            .atZone(SyncZoneId)
-            .format(DateTimeFormatter.ofPattern("yyyy-MM-dd"))
+        return logicalDateKeyAt(epochMs)
     }
 
     private fun replaceIssue(
@@ -614,25 +607,15 @@ class SyncCoordinator(
         val bilibili = if (settings.bilibiliSessdata.isNotBlank() && bilibiliRepository != null) {
             runCatching {
                 val repo = bilibiliRepository!!
-                // Fetch today only; filter by 04:00 boundary below
                 val snapshot = repo.fetchTodayHistory(
                     settings.bilibiliSessdata,
                     context.dateKey,
                 )
-                // Day boundary = 04:00 local time
-                // Items between yesterday 04:00 ~ today 04:00 belong to "yesterday"
-                // Items after today 04:00 belong to "today"
-                val zone = java.time.ZoneId.of("Asia/Shanghai")
-                val today4am = java.time.LocalDate.parse(context.dateKey)
-                    .atTime(4, 0)
-                    .atZone(zone)
-                    .toEpochSecond()
-                val todayFiltered = snapshot.todayItems.filter { it.viewAt >= today4am }
 
                 BilibiliSummaryForAi(
-                    videoCount = todayFiltered.size,
-                    totalWatchMinutes = (todayFiltered.sumOf { it.watchedSeconds.toLong() } / 60L).toInt(),
-                    videos = todayFiltered.map { item ->
+                    videoCount = snapshot.todayItems.size,
+                    totalWatchMinutes = (snapshot.todayItems.sumOf { it.watchedSeconds.toLong() } / 60L).toInt(),
+                    videos = snapshot.todayItems.map { item ->
                         val watchInfo = if (item.progress < 0) "看完" else "${item.watchedSeconds / 60}m/${item.duration / 60}m"
                         "${item.title} (${item.authorName}, $watchInfo)"
                     },
@@ -662,7 +645,7 @@ class SyncCoordinator(
             val startMs = java.time.LocalDate.parse(context.dateKey)
                 .minusDays(1)
                 .atTime(12, 0)
-                .atZone(SyncZoneId)
+                .atZone(AppZoneId)
                 .toInstant()
                 .toEpochMilli()
             runCatching {

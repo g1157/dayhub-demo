@@ -366,6 +366,7 @@ internal data class SettingsForm(
     val longTermGoal: String,
     val insightBlockOrder: List<String>,
     val hiddenInsightBlocks: List<String>,
+    val semesterStartDate: String,
     val syncIntervalHours: String,
     val periodicSyncEnabled: Boolean,
     val retentionDays: String,
@@ -406,6 +407,7 @@ internal data class SettingsForm(
             longTermGoal = longTermGoal.trim(),
             insightBlockOrder = insightBlockOrder,
             hiddenInsightBlocks = hiddenInsightBlocks,
+            semesterStartDate = semesterStartDate.trim(),
             syncIntervalHours = syncIntervalHours.toIntOrNull() ?: 6,
             periodicSyncEnabled = periodicSyncEnabled,
             retentionDays = retentionDays.toIntOrNull() ?: 3,
@@ -449,6 +451,7 @@ internal data class SettingsForm(
                 longTermGoal = settings.longTermGoal,
                 insightBlockOrder = settings.insightBlockOrder,
                 hiddenInsightBlocks = settings.hiddenInsightBlocks,
+                semesterStartDate = settings.semesterStartDate,
                 syncIntervalHours = settings.syncIntervalHours.toString(),
                 periodicSyncEnabled = settings.periodicSyncEnabled,
                 retentionDays = settings.retentionDays.toString(),
@@ -481,4 +484,13 @@ internal fun validateInt(value: String, min: Int, max: Int): String? {
     if (parsed < min) return "最小值 $min"
     if (parsed > max) return "最大值 $max"
     return null
+}
+
+internal fun validateDate(value: String): String? {
+    if (value.isBlank()) return null
+    return runCatching { java.time.LocalDate.parse(value) }
+        .fold(
+            onSuccess = { null },
+            onFailure = { "格式应为 YYYY-MM-DD" },
+        )
 }

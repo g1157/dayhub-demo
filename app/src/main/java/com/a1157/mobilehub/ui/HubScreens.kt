@@ -6,8 +6,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -44,6 +46,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,9 +69,20 @@ import coil.compose.AsyncImagePainter
 import kotlinx.coroutines.launch
 import com.a1157.mobilehub.core.AppSettings
 import com.a1157.mobilehub.core.BilibiliSnapshot
+import com.a1157.mobilehub.core.ExperimentalWhuPageCapture
+import com.a1157.mobilehub.core.GuardrailRuleEntity
+import com.a1157.mobilehub.core.GuardrailRuleType
+import com.a1157.mobilehub.core.GuardrailRuntimeEntity
 import com.a1157.mobilehub.core.HubModule
 import com.a1157.mobilehub.core.JournalEntryEntity
+import com.a1157.mobilehub.core.PrincipleChildEntity
+import com.a1157.mobilehub.core.PrincipleChildKind
 import com.a1157.mobilehub.core.PrincipleEntity
+import com.a1157.mobilehub.core.calculateAcademicWeek
+import com.a1157.mobilehub.core.resolveTodayCourses
+import com.a1157.mobilehub.core.resolveWeekCourses
+import java.time.Instant
+import java.time.LocalDate
 
 private enum class LifeHubTab(
     val label: String,
@@ -85,6 +99,9 @@ private enum class LifeHubTab(
 fun MobileHubApp(
     uiState: HubUiState,
     onSaveSettings: (AppSettings) -> Unit,
+    onImportCourseSchedule: (android.net.Uri) -> Unit,
+    onImportExperimentalWhuSchedule: (ExperimentalWhuPageCapture) -> Unit,
+    onClearCourseSchedule: () -> Unit,
     onSyncNow: () -> Unit,
     onRefreshScreenEvents: () -> Unit,
     onRefreshModule: (HubModule) -> Unit,
@@ -93,15 +110,38 @@ fun MobileHubApp(
     onTestGithub: (AppSettings) -> Unit,
     onSaveJournal: (String, Int, String, String?, String, String) -> Unit,
     onExportJournal: suspend () -> String,
+    onPickJournalImage: suspend (android.net.Uri) -> String?,
+    onCleanupOrphanJournalImage: (String?) -> Unit,
     onAddPrinciple: (String, String) -> Unit,
     onUpdatePrinciple: (Long, String) -> Unit,
     onDeletePrinciple: (Long) -> Unit,
     onTogglePrinciple: (Long) -> Unit,
+    onAddPrincipleChild: (Long, PrincipleChildKind, String, String) -> Unit,
+    onUpdatePrincipleChild: (Long, String, String) -> Unit,
+    onDeletePrincipleChild: (Long) -> Unit,
+    onTogglePrincipleChild: (Long) -> Unit,
+    onAddGuardrailRule: (Long, String, GuardrailRuleType, Long?, Int?, Int?, Int?, Int) -> Unit,
+    onUpdateGuardrailRule: (Long, String, GuardrailRuleType, Long?, Int?, Int?, Int?, Int) -> Unit,
+    onDeleteGuardrailRule: (Long) -> Unit,
+    onToggleGuardrailRule: (Long, Boolean) -> Unit,
+    onRunGuardrailCheck: () -> Unit,
     onRefreshBilibili: () -> Unit = {},
 ) {
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
     val selectedTab = LifeHubTab.entries[selectedTabIndex]
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    var showWhuExperimentalImport by rememberSaveable { mutableStateOf(false) }
+
+    if (showWhuExperimentalImport) {
+        WhuExperimentalImportScreen(
+            onImportCapture = {
+                onImportExperimentalWhuSchedule(it)
+                showWhuExperimentalImport = false
+            },
+            onDismiss = { showWhuExperimentalImport = false },
+        )
+        return
+    }
 
     if (showSettings) {
         // Settings as full-screen overlay
@@ -122,6 +162,12 @@ fun MobileHubApp(
                     uiState = uiState,
                     onOpenUsageAccess = onOpenUsageAccess,
                     onSaveSettings = onSaveSettings,
+                    onImportCourseSchedule = onImportCourseSchedule,
+                    onStartWhuExperimentalImport = {
+                        showSettings = false
+                        showWhuExperimentalImport = true
+                    },
+                    onClearCourseSchedule = onClearCourseSchedule,
                     onRefreshModule = onRefreshModule,
                     onTestAi = onTestAi,
                     onTestGithub = onTestGithub,
@@ -218,15 +264,30 @@ fun MobileHubApp(
                     journalCount = uiState.journalCount,
                     onSave = onSaveJournal,
                     onExport = onExportJournal,
+                    onPickImage = onPickJournalImage,
+                    onCleanupOrphanImage = onCleanupOrphanJournalImage,
                 )
 
                 LifeHubTab.PRINCIPLES -> PrinciplesScreen(
                     principles = uiState.principles,
+                    principleChildren = uiState.principleChildren,
+                    guardrailRules = uiState.guardrailRules,
+                    guardrailRuntimes = uiState.guardrailRuntimes,
+                    topGuardrail = uiState.topGuardrail,
                     recentEntries = uiState.recentJournalEntries,
                     onAdd = onAddPrinciple,
                     onUpdate = onUpdatePrinciple,
                     onDelete = onDeletePrinciple,
                     onToggle = onTogglePrinciple,
+                    onAddChild = onAddPrincipleChild,
+                    onUpdateChild = onUpdatePrincipleChild,
+                    onDeleteChild = onDeletePrincipleChild,
+                    onToggleChild = onTogglePrincipleChild,
+                    onAddGuardrailRule = onAddGuardrailRule,
+                    onUpdateGuardrailRule = onUpdateGuardrailRule,
+                    onDeleteGuardrailRule = onDeleteGuardrailRule,
+                    onToggleGuardrailRule = onToggleGuardrailRule,
+                    onRunGuardrailCheck = onRunGuardrailCheck,
                 )
             }
         }
@@ -241,6 +302,7 @@ private enum class InsightBlock(
     val summary: String,
 ) {
     Overview("overview", "总览分数", "Focus Score、日期与核心指标"),
+    Schedule("schedule", "今日课程", "ICS 课表导入后的当日安排与学期周数"),
     AiStream("ai_stream", "AI 流式预览", "同步中展示模型返回片段"),
     AiAnalysis("ai_analysis", "AI 深度分析", "今日结论、对照与建议"),
     Usage("usage", "使用统计", "天/周切换、时间线与热力图"),
@@ -348,6 +410,312 @@ private fun InsightLayoutSettingsCard(
 }
 
 @Composable
+private fun ScheduleInsightCard(uiState: HubUiState) {
+    val todaySummary = remember(uiState.courseSchedule, uiState.settings.semesterStartDate) {
+        resolveTodayCourses(uiState.courseSchedule, uiState.settings.semesterStartDate)
+    }
+    val weekSummary = remember(uiState.courseSchedule, uiState.settings.semesterStartDate) {
+        resolveWeekCourses(uiState.courseSchedule, uiState.settings.semesterStartDate)
+    }
+    val inferredWeek = remember(uiState.courseSchedule.inferredSemesterStart) {
+        calculateAcademicWeek(uiState.courseSchedule.inferredSemesterStart)
+    }
+
+    if (uiState.courseSchedule.courses.isEmpty()) return
+
+    GlassCard(
+        accent = listOf(
+            MaterialTheme.colorScheme.tertiary.copy(alpha = 0.16f),
+            MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+        ),
+    ) {
+        SectionHeader(
+            "SCHEDULE",
+            "本周课表",
+            when {
+                weekSummary.currentWeek != null -> "第 ${weekSummary.currentWeek} 周 · 今日 ${todaySummary.courses.size} 节课"
+                uiState.settings.semesterStartDate.isBlank() && uiState.courseSchedule.inferredSemesterStart.isNotBlank() -> "未设置学期开始日，已推断 ${uiState.courseSchedule.inferredSemesterStart}"
+                else -> "已导入 ${uiState.courseSchedule.courses.size} 节课"
+            },
+        )
+        MetricsRow(
+            "课程数" to uiState.courseSchedule.courses.size.toString(),
+            "本周" to (weekSummary.currentWeek?.toString() ?: "未设定"),
+            "周区间" to "${weekSummary.weekStart.monthValue}/${weekSummary.weekStart.dayOfMonth}-${weekSummary.weekEnd.monthValue}/${weekSummary.weekEnd.dayOfMonth}",
+            "来源" to if (uiState.courseSchedule.source.isBlank()) "本地" else uiState.courseSchedule.source.uppercase(),
+        )
+        if (uiState.settings.semesterStartDate.isBlank() && uiState.courseSchedule.inferredSemesterStart.isNotBlank()) {
+            Text(
+                text = "建议在设置中确认学期开始日期，当前推断起始周约为第 ${inferredWeek ?: 1} 周。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (todaySummary.courses.isNotEmpty()) {
+            Text(
+                text = "今天：${todaySummary.courses.joinToString(" · ") { "${it.startTime} ${it.title}" }}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        DailyCoursePager(
+            schedule = uiState.courseSchedule,
+            semesterStart = uiState.settings.semesterStartDate,
+        )
+        Text(
+            text = "点按切换日期或周次，回到今日随时回到当前日。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun DailyCoursePager(
+    schedule: com.a1157.mobilehub.core.CourseSchedule,
+    semesterStart: String,
+) {
+    val today = remember { com.a1157.mobilehub.core.logicalDateNow() }
+    var selectedEpochDay by rememberSaveable(today) { mutableLongStateOf(today.toEpochDay()) }
+    val selectedDate = LocalDate.ofEpochDay(selectedEpochDay)
+    val isOnToday = selectedDate == today
+    val summary = remember(schedule, semesterStart, selectedDate) {
+        resolveTodayCourses(schedule, semesterStart, selectedDate)
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(onClick = { selectedEpochDay = selectedDate.minusWeeks(1).toEpochDay() }) {
+                Text("‹ 上周")
+            }
+            TextButton(
+                onClick = { selectedEpochDay = today.toEpochDay() },
+                enabled = !isOnToday,
+            ) {
+                Text(if (isOnToday) "今日" else "回到今日")
+            }
+            TextButton(onClick = { selectedEpochDay = selectedDate.plusWeeks(1).toEpochDay() }) {
+                Text("下周 ›")
+            }
+        }
+
+        DailyCoursePage(
+            date = selectedDate,
+            isToday = isOnToday,
+            week = summary.currentWeek,
+            courses = summary.courses,
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(onClick = { selectedEpochDay = selectedDate.minusDays(1).toEpochDay() }) {
+                Text("‹ 前一日")
+            }
+            Text(
+                text = "${selectedDate.year}/${selectedDate.monthValue}/${selectedDate.dayOfMonth}",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            TextButton(onClick = { selectedEpochDay = selectedDate.plusDays(1).toEpochDay() }) {
+                Text("后一日 ›")
+            }
+        }
+    }
+}
+
+@Composable
+private fun DailyCoursePage(
+    date: LocalDate,
+    isToday: Boolean,
+    week: Int?,
+    courses: List<com.a1157.mobilehub.core.CourseEvent>,
+) {
+    val headerBrush = if (isToday) {
+        Brush.verticalGradient(
+            listOf(
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
+                MaterialTheme.colorScheme.secondary.copy(alpha = 0.18f),
+            ),
+        )
+    } else {
+        Brush.verticalGradient(
+            listOf(
+                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.34f),
+                MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+            ),
+        )
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp))
+            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.68f))
+            .border(
+                width = 1.dp,
+                brush = Brush.linearGradient(
+                    listOf(
+                        if (isToday) MaterialTheme.colorScheme.primary.copy(alpha = 0.34f)
+                        else MaterialTheme.colorScheme.outline.copy(alpha = 0.18f),
+                        MaterialTheme.colorScheme.secondary.copy(alpha = if (isToday) 0.22f else 0.08f),
+                    ),
+                ),
+                shape = RoundedCornerShape(24.dp),
+            )
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(headerBrush)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = buildString {
+                        append(weekdayTitle(date.dayOfWeek.value))
+                        if (isToday) append("  · 今天")
+                    },
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = "${date.year}/${date.monthValue}/${date.dayOfMonth}",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                if (week != null) {
+                    Text(
+                        text = "第 $week 周",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                Text(
+                    text = if (courses.isEmpty()) "空闲" else "${courses.size} 节",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        if (courses.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 140.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.18f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "没有课程",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                courses.forEach { course ->
+                    DailyCourseRow(course = course)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DailyCourseRow(course: com.a1157.mobilehub.core.CourseEvent) {
+    val accentColor = when (course.color % 6) {
+        0 -> MaterialTheme.colorScheme.primary
+        1 -> MaterialTheme.colorScheme.secondary
+        2 -> MaterialTheme.colorScheme.tertiary
+        3 -> Color(0xFF6F8BFF)
+        4 -> Color(0xFF4DB6AC)
+        else -> Color(0xFFF59E0B)
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(accentColor.copy(alpha = 0.10f))
+            .border(1.dp, accentColor.copy(alpha = 0.22f), RoundedCornerShape(20.dp))
+            .padding(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Column(
+            modifier = Modifier.width(68.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = course.startTime,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = accentColor,
+            )
+            Text(
+                text = course.endTime,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = course.title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            if (course.location.isNotBlank()) {
+                Text(
+                    text = course.location,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (course.teacher.isNotBlank()) {
+                Text(
+                    text = course.teacher,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+private fun weekdayTitle(dayOfWeek: Int): String {
+    return when (dayOfWeek) {
+        1 -> "周一"
+        2 -> "周二"
+        3 -> "周三"
+        4 -> "周四"
+        5 -> "周五"
+        6 -> "周六"
+        else -> "周日"
+    }
+}
+
+@Composable
 private fun InsightBlockContent(
     block: InsightBlock,
     uiState: HubUiState,
@@ -413,6 +781,10 @@ private fun InsightBlockContent(
                     "碎片" to "${context.usageToday.fragmentedHourCount}h",
                 )
             }
+        }
+
+        InsightBlock.Schedule -> {
+            ScheduleInsightCard(uiState = uiState)
         }
 
         InsightBlock.AiStream -> {
@@ -687,9 +1059,7 @@ private fun InsightBlockContent(
             if (bilibili != null && bilibili.todayItems.isNotEmpty()) {
                 val biliByDate = remember(bilibili.todayItems) {
                     bilibili.todayItems.groupBy { item ->
-                        java.time.Instant.ofEpochSecond(item.viewAt)
-                            .atZone(java.time.ZoneId.of("Asia/Shanghai"))
-                            .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd"))
+                        com.a1157.mobilehub.core.logicalDateKeyAt(item.viewAt * 1000L)
                     }
                 }
                 val biliDates = remember(biliByDate) { biliByDate.keys.sortedDescending() }
@@ -731,7 +1101,7 @@ private fun InsightBlockContent(
 
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(
-                                if (biliDateIndex == 0) "今天" else biliCurrentDate.takeLast(5),
+                                if (biliCurrentDate == com.a1157.mobilehub.core.logicalDateKeyNow()) "今天" else biliCurrentDate.takeLast(5),
                                 style = MaterialTheme.typography.titleMedium,
                             )
                             Text(
@@ -919,6 +1289,15 @@ private fun ConfiguredInsightsScreen(
         }
 
         if (latestSnapshot == null) {
+            if (visibleBlocks.any { it == InsightBlock.Schedule } && uiState.courseSchedule.courses.isNotEmpty()) {
+                ScheduleInsightCard(uiState = uiState)
+                GlassCard {
+                    SectionHeader("空状态", "其余洞察还没有数据", "你已经导入课表；完成一次同步后，这里会补齐 Focus Score 与行为分析。")
+                }
+                Spacer(modifier = Modifier.height(120.dp))
+                return
+            }
+
             GlassCard {
                 SectionHeader("空状态", "还没有数据", "先去设置页填好参数，然后点「同步」。")
             }
@@ -1203,6 +1582,8 @@ private fun JournalScreen(
     journalCount: Int,
     onSave: (String, Int, String, String?, String, String) -> Unit,
     onExport: suspend () -> String,
+    onPickImage: suspend (android.net.Uri) -> String?,
+    onCleanupOrphanImage: (String?) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1219,7 +1600,7 @@ private fun JournalScreen(
             }
         }
     }
-    val today = remember { java.time.LocalDate.now().toString() }
+    val today = remember { com.a1157.mobilehub.core.logicalDateNow().toString() }
 
     // Which date is being edited — defaults to today, can switch to any past date
     var editingDate by rememberSaveable { mutableStateOf(today) }
@@ -1240,14 +1621,28 @@ private fun JournalScreen(
     val thoughtsText = thoughtsFieldValue.text
     var imageUri by rememberSaveable { mutableStateOf(editingEntry?.imageUri) }
     var imageReloadKey by rememberSaveable { mutableIntStateOf(0) }
+    var imageSaving by remember { mutableStateOf(false) }
 
-    // Image picker
+    // Image picker: persist the picked image to internal storage immediately
+    // so the `content://` URI permission expiring (on config change, app
+    // restart, or simply time) cannot corrupt the reference later.
     val imagePicker = androidx.activity.compose.rememberLauncherForActivityResult(
         contract = androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia(),
     ) { uri ->
         if (uri != null) {
-            imageUri = uri.toString()
-            imageReloadKey += 1
+            val previousPath = imageUri
+            scope.launch {
+                imageSaving = true
+                val saved = onPickImage(uri)
+                imageSaving = false
+                if (saved != null) {
+                    imageUri = saved
+                    imageReloadKey += 1
+                    if (previousPath != null && previousPath != saved) {
+                        onCleanupOrphanImage(previousPath)
+                    }
+                }
+            }
         }
     }
 
@@ -1396,7 +1791,7 @@ private fun JournalScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                SecondaryAction("选择图片") {
+                SecondaryAction("选择图片", enabled = !imageSaving) {
                     imagePicker.launch(
                         androidx.activity.result.PickVisualMediaRequest(
                             androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly,
@@ -1404,11 +1799,30 @@ private fun JournalScreen(
                     )
                 }
                 if (imageUri != null) {
-                    SecondaryAction("移除图片") { imageUri = null }
+                    SecondaryAction("移除图片") {
+                        val previousPath = imageUri
+                        imageUri = null
+                        onCleanupOrphanImage(previousPath)
+                    }
                 }
             }
 
-            imageUri?.let { uriString ->
+            if (imageSaving) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 200.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "正在保存图片...",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else imageUri?.let { uriString ->
                 val imageModel = remember(uriString, imageReloadKey) {
                     if (uriString.startsWith("/")) {
                         java.io.File(uriString)
@@ -1445,13 +1859,13 @@ private fun JournalScreen(
                 }
             }
 
-            val canSave = selectedMood > 0 || smallJoy.isNotBlank() || journalText.isNotBlank() || thoughtsText.isNotBlank()
+            val canSave = selectedMood > 0 || smallJoy.isNotBlank() || journalText.isNotBlank() || thoughtsText.isNotBlank() || imageUri != null
             JournalActionBar(
                 entryCount = journalCount,
                 hasImage = imageUri != null,
                 hasDraft = canSave,
                 onExport = {
-                    exportLauncher.launch("life-hub-journal-${java.time.LocalDate.now()}.md")
+                    exportLauncher.launch("life-hub-journal-${com.a1157.mobilehub.core.logicalDateNow()}.md")
                 },
                 onSave = {
                     onSave(editingDate, selectedMood, journalText, imageUri, smallJoy, thoughtsText)
@@ -1462,7 +1876,7 @@ private fun JournalScreen(
 
         // ── Mood calendar ──
         GlassCard {
-            val realNow = remember { java.time.LocalDate.now() }
+            val realNow = remember { com.a1157.mobilehub.core.logicalDateNow() }
             var calendarMonth by remember { mutableStateOf(java.time.YearMonth.from(realNow)) }
             val isCurrentMonth = calendarMonth == java.time.YearMonth.from(realNow)
 
@@ -1725,6 +2139,26 @@ private data class ThoughtCandidate(
     val content: String,
 )
 
+private data class PrincipleChildEditorState(
+    val principleId: Long,
+    val kind: PrincipleChildKind,
+    val childId: Long? = null,
+    val initialTitle: String = "",
+    val initialNote: String = "",
+)
+
+private data class GuardrailRuleEditorState(
+    val childId: Long,
+    val ruleId: Long? = null,
+    val initialPackageName: String = "",
+    val initialRuleType: GuardrailRuleType = GuardrailRuleType.QUIET_HOURS_NO_OPEN,
+    val initialThresholdMs: Long? = null,
+    val initialThresholdLaunchCount: Int? = null,
+    val initialWindowStartMinuteOfDay: Int? = 22 * 60 + 30,
+    val initialWindowEndMinuteOfDay: Int? = 23 * 60 + 59,
+    val initialCooldownMinutes: Int = 30,
+)
+
 private fun buildThoughtCandidates(
     recentEntries: List<JournalEntryEntity>,
     existingInsights: Set<String>,
@@ -1758,15 +2192,31 @@ private fun normalizeThoughtCandidate(line: String): String? {
 @Composable
 private fun PrinciplesScreen(
     principles: List<PrincipleEntity>,
+    principleChildren: List<PrincipleChildEntity>,
+    guardrailRules: List<GuardrailRuleEntity>,
+    guardrailRuntimes: List<GuardrailRuntimeEntity>,
+    topGuardrail: GuardrailOverviewUi?,
     recentEntries: List<JournalEntryEntity>,
     onAdd: (String, String) -> Unit,
     onUpdate: (Long, String) -> Unit,
     onDelete: (Long) -> Unit,
-    @Suppress("UNUSED_PARAMETER") onToggle: (Long) -> Unit,
+    onToggle: (Long) -> Unit,
+    onAddChild: (Long, PrincipleChildKind, String, String) -> Unit,
+    onUpdateChild: (Long, String, String) -> Unit,
+    onDeleteChild: (Long) -> Unit,
+    onToggleChild: (Long) -> Unit,
+    onAddGuardrailRule: (Long, String, GuardrailRuleType, Long?, Int?, Int?, Int?, Int) -> Unit,
+    onUpdateGuardrailRule: (Long, String, GuardrailRuleType, Long?, Int?, Int?, Int?, Int) -> Unit,
+    onDeleteGuardrailRule: (Long) -> Unit,
+    onToggleGuardrailRule: (Long, Boolean) -> Unit,
+    onRunGuardrailCheck: () -> Unit,
 ) {
     var showAddDialog by rememberSaveable { mutableStateOf(false) }
     var showThoughtPicker by rememberSaveable { mutableStateOf(false) }
     var editingId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var expandedPrincipleId by rememberSaveable { mutableLongStateOf(0L) }
+    var childEditorState by remember { mutableStateOf<PrincipleChildEditorState?>(null) }
+    var ruleEditorState by remember { mutableStateOf<GuardrailRuleEditorState?>(null) }
     val existingInsights = remember(principles) {
         principles
             .asSequence()
@@ -1778,6 +2228,9 @@ private fun PrinciplesScreen(
     val thoughtCandidates = remember(recentEntries, existingInsights) {
         buildThoughtCandidates(recentEntries, existingInsights)
     }
+    val childMap = remember(principleChildren) { principleChildren.groupBy { it.principleId } }
+    val ruleMap = remember(guardrailRules) { guardrailRules.groupBy { it.childId } }
+    val runtimeMap = remember(guardrailRuntimes) { guardrailRuntimes.associateBy { it.ruleId } }
 
     Column(
         modifier = Modifier
@@ -1794,6 +2247,49 @@ private fun PrinciplesScreen(
         ) {
             Text("原则", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
             PrimaryAction("+ 新增") { showAddDialog = true }
+        }
+
+        GlassCard(
+            accent = listOf(
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
+                MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+            ),
+        ) {
+            SectionHeader(
+                "EXECUTION",
+                "Guardrail 运行态",
+                topGuardrail?.let { "当前最紧的是「${it.childTitle}」" } ?: "还没有 Guardrail 运行数据",
+            )
+            Text(
+                text = topGuardrail?.message ?: "添加 Guardrail 后，可在这里看到最紧护栏与手动检查入口。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            topGuardrail?.let { guardrail ->
+                Text(
+                    text = "${guardrailStatusLabel(guardrail.status)} · ${guardrailRuleTypeLabel(guardrail.ruleType)} · ${guardrail.packageName}",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = guardrailStatusColor(guardrail.status),
+                )
+                Text(
+                    text = "服务原则：${guardrail.principleContent}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PrimaryAction("立即检查", onClick = onRunGuardrailCheck)
+                topGuardrail?.lastTriggeredAtEpochMs?.let {
+                    Text(
+                        text = "最近触发 ${formatGuardrailTimestamp(it)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
 
         // Group by category
@@ -1833,22 +2329,100 @@ private fun PrinciplesScreen(
                 )
 
                 items.forEach { principle ->
-                    Row(
+                    val children = childMap[principle.id].orEmpty()
+                    val experiments = children.filter { it.kind == "experiment" }
+                    val guardrails = children.filter { it.kind == "guardrail" }
+                    val expanded = expandedPrincipleId == principle.id
+
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { editingId = principle.id }
                             .padding(vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.Top,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(icon, style = MaterialTheme.typography.bodyLarge)
-                        Text(
-                            text = principle.content,
-                            style = MaterialTheme.typography.bodyLarge,
-                            modifier = Modifier.weight(1f),
-                            color = if (principle.isActive) MaterialTheme.colorScheme.onSurface
-                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { expandedPrincipleId = if (expanded) 0L else principle.id },
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            Text(icon, style = MaterialTheme.typography.bodyLarge)
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = principle.content,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = if (principle.isActive) MaterialTheme.colorScheme.onSurface
+                                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                )
+                                Text(
+                                    text = "${experiments.size} 个 experiment · ${guardrails.size} 个 guardrail",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Text(
+                                text = if (expanded) "收起" else "展开",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+
+                        if (expanded) {
+                            PrincipleExecutionPanel(
+                                principle = principle,
+                                children = children,
+                                ruleMap = ruleMap,
+                                runtimeMap = runtimeMap,
+                                onTogglePrinciple = { onToggle(principle.id) },
+                                onEditPrinciple = { editingId = principle.id },
+                                onAddExperiment = {
+                                    childEditorState = PrincipleChildEditorState(
+                                        principleId = principle.id,
+                                        kind = PrincipleChildKind.EXPERIMENT,
+                                    )
+                                },
+                                onAddGuardrail = {
+                                    childEditorState = PrincipleChildEditorState(
+                                        principleId = principle.id,
+                                        kind = PrincipleChildKind.GUARDRAIL,
+                                    )
+                                },
+                                onEditChild = { child ->
+                                    childEditorState = PrincipleChildEditorState(
+                                        principleId = principle.id,
+                                        kind = if (child.kind == "experiment") PrincipleChildKind.EXPERIMENT else PrincipleChildKind.GUARDRAIL,
+                                        childId = child.id,
+                                        initialTitle = child.title,
+                                        initialNote = child.note,
+                                    )
+                                },
+                                onToggleChild = onToggleChild,
+                                onDeleteChild = onDeleteChild,
+                                onAddRule = { child ->
+                                    ruleEditorState = GuardrailRuleEditorState(childId = child.id)
+                                },
+                                onEditRule = { rule ->
+                                    ruleEditorState = GuardrailRuleEditorState(
+                                        childId = rule.childId,
+                                        ruleId = rule.id,
+                                        initialPackageName = rule.targetPackageName,
+                                        initialRuleType = parseGuardrailRuleType(rule.ruleType),
+                                        initialThresholdMs = rule.thresholdMs,
+                                        initialThresholdLaunchCount = rule.thresholdLaunchCount,
+                                        initialWindowStartMinuteOfDay = rule.windowStartMinuteOfDay,
+                                        initialWindowEndMinuteOfDay = rule.windowEndMinuteOfDay,
+                                        initialCooldownMinutes = rule.cooldownMinutes,
+                                    )
+                                },
+                                onToggleRule = onToggleGuardrailRule,
+                                onDeleteRule = onDeleteGuardrailRule,
+                                onRunGuardrailCheck = onRunGuardrailCheck,
+                            )
+                        }
                     }
                 }
 
@@ -1892,6 +2466,78 @@ private fun PrinciplesScreen(
         )
     }
 
+    childEditorState?.let { editor ->
+        PrincipleChildEditDialog(
+            kind = editor.kind,
+            initialTitle = editor.initialTitle,
+            initialNote = editor.initialNote,
+            onDismiss = { childEditorState = null },
+            onConfirm = { title, note ->
+                if (editor.childId != null) {
+                    onUpdateChild(editor.childId, title, note)
+                } else {
+                    onAddChild(editor.principleId, editor.kind, title, note)
+                }
+                childEditorState = null
+            },
+            onDelete = if (editor.childId != null) {
+                {
+                    onDeleteChild(editor.childId)
+                    childEditorState = null
+                }
+            } else {
+                null
+            },
+        )
+    }
+
+    ruleEditorState?.let { editor ->
+        GuardrailRuleEditDialog(
+            initialPackageName = editor.initialPackageName,
+            initialRuleType = editor.initialRuleType,
+            initialThresholdMs = editor.initialThresholdMs,
+            initialThresholdLaunchCount = editor.initialThresholdLaunchCount,
+            initialWindowStartMinuteOfDay = editor.initialWindowStartMinuteOfDay,
+            initialWindowEndMinuteOfDay = editor.initialWindowEndMinuteOfDay,
+            initialCooldownMinutes = editor.initialCooldownMinutes,
+            onDismiss = { ruleEditorState = null },
+            onConfirm = { packageName, ruleType, thresholdMs, thresholdLaunchCount, startMinute, endMinute, cooldownMinutes ->
+                if (editor.ruleId != null) {
+                    onUpdateGuardrailRule(
+                        editor.ruleId,
+                        packageName,
+                        ruleType,
+                        thresholdMs,
+                        thresholdLaunchCount,
+                        startMinute,
+                        endMinute,
+                        cooldownMinutes,
+                    )
+                } else {
+                    onAddGuardrailRule(
+                        editor.childId,
+                        packageName,
+                        ruleType,
+                        thresholdMs,
+                        thresholdLaunchCount,
+                        startMinute,
+                        endMinute,
+                        cooldownMinutes,
+                    )
+                }
+                ruleEditorState = null
+            },
+            onDelete = if (editor.ruleId != null) {
+                {
+                    onDeleteGuardrailRule(editor.ruleId)
+                    ruleEditorState = null
+                }
+            } else {
+                null
+            },
+        )
+    }
+
     // ── Edit dialog ──
     editingId?.let { id ->
         val principle = principles.find { it.id == id }
@@ -1910,6 +2556,261 @@ private fun PrinciplesScreen(
                     editingId = null
                 },
             )
+        }
+    }
+}
+
+@Composable
+private fun PrincipleExecutionPanel(
+    principle: PrincipleEntity,
+    children: List<PrincipleChildEntity>,
+    ruleMap: Map<Long, List<GuardrailRuleEntity>>,
+    runtimeMap: Map<Long, GuardrailRuntimeEntity>,
+    onTogglePrinciple: () -> Unit,
+    onEditPrinciple: () -> Unit,
+    onAddExperiment: () -> Unit,
+    onAddGuardrail: () -> Unit,
+    onEditChild: (PrincipleChildEntity) -> Unit,
+    onToggleChild: (Long) -> Unit,
+    onDeleteChild: (Long) -> Unit,
+    onAddRule: (PrincipleChildEntity) -> Unit,
+    onEditRule: (GuardrailRuleEntity) -> Unit,
+    onToggleRule: (Long, Boolean) -> Unit,
+    onDeleteRule: (Long) -> Unit,
+    onRunGuardrailCheck: () -> Unit,
+) {
+    val experiments = remember(children) { children.filter { it.kind == "experiment" } }
+    val guardrails = remember(children) { children.filter { it.kind == "guardrail" } }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(
+                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.22f),
+                RoundedCornerShape(20.dp),
+            )
+            .padding(14.dp),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            ToggleRow(
+                title = "原则生效",
+                summary = if (principle.isActive) "这条方向会驱动下方 Experiment / Guardrail。" else "当前已停用，下方子项不会参与运行。",
+                checked = principle.isActive,
+                onCheckedChange = { onTogglePrinciple() },
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SecondaryAction("编辑原则", onClick = onEditPrinciple)
+                SecondaryAction("立即检查", onClick = onRunGuardrailCheck)
+            }
+
+            PrincipleChildSection(
+                title = "Experiments",
+                subtitle = "适合正向尝试，不直接变成限制规则。",
+                emptyLabel = "还没有 Experiment。",
+                addLabel = "+ 添加 Experiment",
+                isEmpty = experiments.isEmpty(),
+                onAdd = onAddExperiment,
+            ) {
+                experiments.forEach { child ->
+                    ChildCard(
+                        child = child,
+                        summary = child.note.ifBlank { "正向尝试项" },
+                        onEdit = { onEditChild(child) },
+                        onToggle = { onToggleChild(child.id) },
+                        onDelete = { onDeleteChild(child.id) },
+                    )
+                }
+            }
+
+            PrincipleChildSection(
+                title = "Guardrails",
+                subtitle = "Guardrail 是 Principle 的执行护栏，不等于 Principle 本身。",
+                emptyLabel = "还没有 Guardrail。",
+                addLabel = "+ 添加 Guardrail",
+                isEmpty = guardrails.isEmpty(),
+                onAdd = onAddGuardrail,
+            ) {
+                guardrails.forEach { child ->
+                    ChildCard(
+                        child = child,
+                        summary = child.note.ifBlank { "建议至少挂一条规则，才能变成可检测的护栏。" },
+                        onEdit = { onEditChild(child) },
+                        onToggle = { onToggleChild(child.id) },
+                        onDelete = { onDeleteChild(child.id) },
+                    ) {
+                        val rules = ruleMap[child.id].orEmpty()
+                        if (rules.isEmpty()) {
+                            Text(
+                                text = "还没有规则，当前 Guardrail 只停留在语义层。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
+                            rules.forEach { rule ->
+                                GuardrailRuleCard(
+                                    rule = rule,
+                                    runtime = runtimeMap[rule.id],
+                                    onEdit = { onEditRule(rule) },
+                                    onToggle = { enabled -> onToggleRule(rule.id, enabled) },
+                                    onDelete = { onDeleteRule(rule.id) },
+                                )
+                            }
+                        }
+                        SecondaryAction(
+                            label = if (rules.isEmpty()) "+ 新增规则" else "+ 再加一条规则",
+                            onClick = { onAddRule(child) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PrincipleChildSection(
+    title: String,
+    subtitle: String,
+    emptyLabel: String,
+    addLabel: String,
+    isEmpty: Boolean,
+    onAdd: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            SecondaryAction(addLabel, onClick = onAdd)
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                    RoundedCornerShape(18.dp),
+                )
+                .padding(12.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (isEmpty) {
+                    Text(
+                        text = emptyLabel,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    content()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChildCard(
+    child: PrincipleChildEntity,
+    summary: String,
+    onEdit: () -> Unit,
+    onToggle: () -> Unit,
+    onDelete: () -> Unit,
+    extraContent: (@Composable ColumnScope.() -> Unit)? = null,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(
+                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.16f),
+                RoundedCornerShape(16.dp),
+            )
+            .padding(12.dp),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            ToggleRow(
+                title = child.title,
+                summary = summary,
+                checked = child.isActive,
+                onCheckedChange = { onToggle() },
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = onEdit) { Text("编辑") }
+                TextButton(onClick = onDelete) { Text("删除", color = MaterialTheme.colorScheme.error) }
+            }
+            extraContent?.invoke(this)
+        }
+    }
+}
+
+@Composable
+private fun GuardrailRuleCard(
+    rule: GuardrailRuleEntity,
+    runtime: GuardrailRuntimeEntity?,
+    onEdit: () -> Unit,
+    onToggle: (Boolean) -> Unit,
+    onDelete: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(
+                MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                RoundedCornerShape(14.dp),
+            )
+            .border(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.16f),
+                shape = RoundedCornerShape(14.dp),
+            )
+            .padding(12.dp),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = buildGuardrailRuleTitle(rule),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = buildGuardrailRuleSubtitle(rule),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Text(
+                    text = guardrailStatusLabel(runtime?.currentStatus ?: if (rule.isEnabled) "idle" else "disabled"),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = guardrailStatusColor(runtime?.currentStatus ?: if (rule.isEnabled) "idle" else "disabled"),
+                )
+            }
+            runtime?.currentMessage?.takeIf { it.isNotBlank() }?.let {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = onEdit) { Text("编辑") }
+                TextButton(onClick = { onToggle(!rule.isEnabled) }) {
+                    Text(if (rule.isEnabled) "停用" else "启用")
+                }
+                TextButton(onClick = onDelete) { Text("删除", color = MaterialTheme.colorScheme.error) }
+            }
         }
     }
 }
@@ -2052,6 +2953,310 @@ private fun PrincipleEditDialog(
     )
 }
 
+@Composable
+private fun PrincipleChildEditDialog(
+    kind: PrincipleChildKind,
+    initialTitle: String,
+    initialNote: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String, String) -> Unit,
+    onDelete: (() -> Unit)?,
+) {
+    var title by remember { mutableStateOf(initialTitle) }
+    var note by remember { mutableStateOf(initialNote) }
+    val label = if (kind == PrincipleChildKind.EXPERIMENT) "Experiment" else "Guardrail"
+
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (initialTitle.isBlank()) "新增 $label" else "编辑 $label") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = if (kind == PrincipleChildKind.EXPERIMENT) {
+                        "Experiment 适合记录正向尝试，不直接变成限制。"
+                    } else {
+                        "Guardrail 是为了保护 Principle 的可执行护栏。"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                androidx.compose.material3.OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("标题") },
+                    singleLine = false,
+                    minLines = 2,
+                )
+                androidx.compose.material3.OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("说明") },
+                    singleLine = false,
+                    minLines = 2,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(title.trim(), note.trim()) },
+                enabled = title.isNotBlank(),
+            ) {
+                Text("保存")
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (onDelete != null) {
+                    TextButton(onClick = onDelete) {
+                        Text("删除", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("取消")
+                }
+            }
+        },
+    )
+}
+
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun GuardrailRuleEditDialog(
+    initialPackageName: String,
+    initialRuleType: GuardrailRuleType,
+    initialThresholdMs: Long?,
+    initialThresholdLaunchCount: Int?,
+    initialWindowStartMinuteOfDay: Int?,
+    initialWindowEndMinuteOfDay: Int?,
+    initialCooldownMinutes: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (String, GuardrailRuleType, Long?, Int?, Int?, Int?, Int) -> Unit,
+    onDelete: (() -> Unit)?,
+) {
+    var packageName by remember { mutableStateOf(initialPackageName) }
+    var selectedRuleType by remember { mutableStateOf(initialRuleType) }
+    var thresholdMinutes by remember { mutableStateOf(initialThresholdMs?.div(60_000L)?.toString().orEmpty()) }
+    var thresholdLaunchCount by remember { mutableStateOf(initialThresholdLaunchCount?.toString().orEmpty()) }
+    var startTime by remember { mutableStateOf(formatMinuteOfDay(initialWindowStartMinuteOfDay ?: 22 * 60 + 30)) }
+    var endTime by remember { mutableStateOf(formatMinuteOfDay(initialWindowEndMinuteOfDay ?: 23 * 60 + 59)) }
+    var cooldownMinutes by remember { mutableStateOf(initialCooldownMinutes.toString()) }
+
+    val parsedThresholdMs = thresholdMinutes.toLongOrNull()?.takeIf { it > 0 }?.times(60_000L)
+    val parsedThresholdLaunchCount = thresholdLaunchCount.toIntOrNull()?.takeIf { it > 0 }
+    val parsedStartMinute = parseMinuteOfDay(startTime)
+    val parsedEndMinute = parseMinuteOfDay(endTime)
+    val parsedCooldown = cooldownMinutes.toIntOrNull()?.takeIf { it > 0 }
+
+    val canSave = packageName.isNotBlank() && parsedCooldown != null && when (selectedRuleType) {
+        GuardrailRuleType.DAILY_LIMIT_MS -> parsedThresholdMs != null
+        GuardrailRuleType.LAUNCH_COUNT_LIMIT -> parsedThresholdLaunchCount != null
+        GuardrailRuleType.QUIET_HOURS_NO_OPEN -> parsedStartMinute != null && parsedEndMinute != null
+        GuardrailRuleType.SESSION_LIMIT_MS -> false
+    }
+
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (initialPackageName.isBlank()) "新增规则" else "编辑规则") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                androidx.compose.material3.OutlinedTextField(
+                    value = packageName,
+                    onValueChange = { packageName = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("目标应用包名") },
+                    placeholder = { Text("例如 tv.danmaku.bili") },
+                    singleLine = true,
+                )
+                androidx.compose.foundation.layout.FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf(
+                        GuardrailRuleType.QUIET_HOURS_NO_OPEN,
+                        GuardrailRuleType.DAILY_LIMIT_MS,
+                        GuardrailRuleType.LAUNCH_COUNT_LIMIT,
+                    ).forEach { ruleType ->
+                        val selected = selectedRuleType == ruleType
+                        Box(
+                            modifier = Modifier
+                                .background(
+                                    if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
+                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
+                                    RoundedCornerShape(16.dp),
+                                )
+                                .clickable { selectedRuleType = ruleType }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            Text(
+                                text = guardrailRuleTypeLabel(ruleType),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (selected) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+                when (selectedRuleType) {
+                    GuardrailRuleType.DAILY_LIMIT_MS -> {
+                        androidx.compose.material3.OutlinedTextField(
+                            value = thresholdMinutes,
+                            onValueChange = { thresholdMinutes = it.filter(Char::isDigit) },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("每日时长上限（分钟）") },
+                            singleLine = true,
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.Number),
+                        )
+                    }
+
+                    GuardrailRuleType.LAUNCH_COUNT_LIMIT -> {
+                        androidx.compose.material3.OutlinedTextField(
+                            value = thresholdLaunchCount,
+                            onValueChange = { thresholdLaunchCount = it.filter(Char::isDigit) },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("每日打开次数上限") },
+                            singleLine = true,
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.Number),
+                        )
+                    }
+
+                    GuardrailRuleType.QUIET_HOURS_NO_OPEN -> {
+                        androidx.compose.material3.OutlinedTextField(
+                            value = startTime,
+                            onValueChange = { startTime = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("开始时间（HH:mm）") },
+                            placeholder = { Text("22:30") },
+                            singleLine = true,
+                        )
+                        androidx.compose.material3.OutlinedTextField(
+                            value = endTime,
+                            onValueChange = { endTime = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("结束时间（HH:mm）") },
+                            placeholder = { Text("23:59") },
+                            singleLine = true,
+                        )
+                    }
+
+                    GuardrailRuleType.SESSION_LIMIT_MS -> Unit
+                }
+                androidx.compose.material3.OutlinedTextField(
+                    value = cooldownMinutes,
+                    onValueChange = { cooldownMinutes = it.filter(Char::isDigit) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("通知冷却（分钟）") },
+                    singleLine = true,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.Number),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    onConfirm(
+                        packageName.trim(),
+                        selectedRuleType,
+                        if (selectedRuleType == GuardrailRuleType.DAILY_LIMIT_MS) parsedThresholdMs else null,
+                        if (selectedRuleType == GuardrailRuleType.LAUNCH_COUNT_LIMIT) parsedThresholdLaunchCount else null,
+                        if (selectedRuleType == GuardrailRuleType.QUIET_HOURS_NO_OPEN) parsedStartMinute else null,
+                        if (selectedRuleType == GuardrailRuleType.QUIET_HOURS_NO_OPEN) parsedEndMinute else null,
+                        parsedCooldown ?: 30,
+                    )
+                },
+                enabled = canSave,
+            ) {
+                Text("保存")
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (onDelete != null) {
+                    TextButton(onClick = onDelete) {
+                        Text("删除", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("取消")
+                }
+            }
+        },
+    )
+}
+
+private fun parseGuardrailRuleType(value: String): GuardrailRuleType {
+    return GuardrailRuleType.entries.firstOrNull { it.name.lowercase() == value } ?: GuardrailRuleType.QUIET_HOURS_NO_OPEN
+}
+
+private fun buildGuardrailRuleTitle(rule: GuardrailRuleEntity): String {
+    return when (parseGuardrailRuleType(rule.ruleType)) {
+        GuardrailRuleType.DAILY_LIMIT_MS -> "${rule.targetPackageName} 每日时长限制"
+        GuardrailRuleType.LAUNCH_COUNT_LIMIT -> "${rule.targetPackageName} 每日打开次数限制"
+        GuardrailRuleType.QUIET_HOURS_NO_OPEN -> "${rule.targetPackageName} 静默时段"
+        GuardrailRuleType.SESSION_LIMIT_MS -> "${rule.targetPackageName} 单次会话限制"
+    }
+}
+
+private fun buildGuardrailRuleSubtitle(rule: GuardrailRuleEntity): String {
+    return when (parseGuardrailRuleType(rule.ruleType)) {
+        GuardrailRuleType.DAILY_LIMIT_MS -> "上限 ${rule.thresholdMs?.let(::formatDuration) ?: "未设置"} · 冷却 ${rule.cooldownMinutes} 分钟"
+        GuardrailRuleType.LAUNCH_COUNT_LIMIT -> "上限 ${rule.thresholdLaunchCount ?: 0} 次 · 冷却 ${rule.cooldownMinutes} 分钟"
+        GuardrailRuleType.QUIET_HOURS_NO_OPEN -> "时段 ${formatMinuteOfDay(rule.windowStartMinuteOfDay)} - ${formatMinuteOfDay(rule.windowEndMinuteOfDay)} · 冷却 ${rule.cooldownMinutes} 分钟"
+        GuardrailRuleType.SESSION_LIMIT_MS -> "预留类型"
+    }
+}
+
+private fun guardrailRuleTypeLabel(ruleType: GuardrailRuleType): String {
+    return when (ruleType) {
+        GuardrailRuleType.DAILY_LIMIT_MS -> "每日时长"
+        GuardrailRuleType.QUIET_HOURS_NO_OPEN -> "静默时段"
+        GuardrailRuleType.LAUNCH_COUNT_LIMIT -> "打开次数"
+        GuardrailRuleType.SESSION_LIMIT_MS -> "单次会话"
+    }
+}
+
+private fun guardrailStatusLabel(status: String): String {
+    return when (status) {
+        "violated" -> "已触发"
+        "warning" -> "临近"
+        "safe" -> "安全"
+        "disabled" -> "已停用"
+        else -> "待运行"
+    }
+}
+
+@Composable
+private fun guardrailStatusColor(status: String): Color {
+    return when (status) {
+        "violated" -> Color(0xFFFF7B7B)
+        "warning" -> Color(0xFFFFC56B)
+        "safe" -> Color(0xFF73D7A3)
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+}
+
+private fun parseMinuteOfDay(value: String): Int? {
+    val match = Regex("^(\\d{1,2}):(\\d{2})$").matchEntire(value.trim()) ?: return null
+    val hour = match.groupValues[1].toIntOrNull() ?: return null
+    val minute = match.groupValues[2].toIntOrNull() ?: return null
+    if (hour !in 0..23 || minute !in 0..59) return null
+    return hour * 60 + minute
+}
+
+private fun formatMinuteOfDay(value: Int?): String {
+    if (value == null) return "--:--"
+    val hour = value / 60
+    val minute = value % 60
+    return "%02d:%02d".format(hour, minute)
+}
+
+private fun formatGuardrailTimestamp(epochMs: Long): String {
+    return Instant.ofEpochMilli(epochMs)
+        .atZone(com.a1157.mobilehub.core.AppZoneId)
+        .format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm"))
+}
+
 // ─── Settings Screen ────────────────────────────────────────────────────────────
 
 @Composable
@@ -2059,6 +3264,9 @@ private fun SettingsScreen(
     uiState: HubUiState,
     onOpenUsageAccess: () -> Unit,
     onSaveSettings: (AppSettings) -> Unit,
+    onImportCourseSchedule: (android.net.Uri) -> Unit,
+    onStartWhuExperimentalImport: () -> Unit,
+    onClearCourseSchedule: () -> Unit,
     onRefreshModule: (HubModule) -> Unit,
     onTestAi: (AppSettings) -> Unit,
     onTestGithub: (AppSettings) -> Unit,
@@ -2075,6 +3283,7 @@ private fun SettingsScreen(
     var telegramOpen by rememberSaveable { mutableStateOf(false) }
     var githubOpen by rememberSaveable { mutableStateOf(false) }
     var bilibiliOpen by rememberSaveable { mutableStateOf(false) }
+    var scheduleOpen by rememberSaveable { mutableStateOf(false) }
     var policyOpen by rememberSaveable { mutableStateOf(false) }
 
     Column(
@@ -2227,6 +3436,56 @@ private fun SettingsScreen(
             }
         }
 
+        val scheduleLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+            contract = androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
+        ) { uri ->
+            uri?.let(onImportCourseSchedule)
+        }
+
+        CollapsibleGlassCard(
+            "SCHEDULE",
+            "课表导入",
+            if (uiState.courseSchedule.courses.isNotEmpty()) "已导入 ${uiState.courseSchedule.courses.size} 节课" else "未导入",
+            scheduleOpen,
+            { scheduleOpen = !scheduleOpen },
+        ) {
+            SettingField(
+                "学期开始日期",
+                form.semesterStartDate,
+                "2026-02-24",
+                error = validateDate(form.semesterStartDate),
+            ) { form = form.copy(semesterStartDate = it) }
+            Text(
+                text = when {
+                    uiState.courseSchedule.courses.isEmpty() -> "支持导入 .ics 课表文件，导入后会在洞察页和桌面小组件展示今日课程。"
+                    uiState.courseSchedule.inferredSemesterStart.isNotBlank() -> "已推断首周起始：${uiState.courseSchedule.inferredSemesterStart}，你也可以手动覆盖。"
+                    else -> "已导入课表，可手动确认学期开始日期以保证周次计算准确。"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            MetricsRow(
+                "课程数" to uiState.courseSchedule.courses.size.toString(),
+                "来源" to if (uiState.courseSchedule.source.isBlank()) "未导入" else uiState.courseSchedule.source.uppercase(),
+                "更新" to if (uiState.courseSchedule.importedAt > 0L) formatTimestamp(uiState.courseSchedule.importedAt).takeLast(8) else "-",
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                PrimaryAction("导入 ICS") {
+                    scheduleLauncher.launch(arrayOf("text/*", "text/calendar", "application/octet-stream"))
+                }
+                SecondaryAction("武大实验性导入", onClick = onStartWhuExperimentalImport)
+            }
+            Text(
+                text = "实验性 WHU 能力会打开内置 WebView，让你自己登录后直接读取当前页面内容来导入课表。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            SecondaryAction("清空课表", enabled = uiState.courseSchedule.courses.isNotEmpty(), onClick = onClearCourseSchedule)
+        }
+
         val orderedInsightBlocks = resolveInsightBlockOrder(form.insightBlockOrder)
         val hiddenInsightBlockIds = form.hiddenInsightBlocks.toSet()
         InsightLayoutSettingsCard(
@@ -2283,7 +3542,8 @@ private fun SettingsScreen(
             form.syncIntervalHours to (1 to 48),
             form.retentionDays to (1 to 30),
             form.usageStatsTopPackages to (1 to 50),
-        ).any { (value, range) -> validateInt(value, range.first, range.second) != null }
+        ).any { (value, range) -> validateInt(value, range.first, range.second) != null } ||
+            validateDate(form.semesterStartDate) != null
 
         PrimaryAction(
             label = "保存配置",
