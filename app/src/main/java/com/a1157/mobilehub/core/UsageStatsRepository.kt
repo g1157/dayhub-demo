@@ -22,6 +22,20 @@ data class ScreenEvent(
     val packageName: String?,
 )
 
+internal fun mergeForegroundDurations(
+    usageTotals: Map<String, Long>,
+    durationByEvents: Map<String, Long>,
+): Map<String, Long> {
+    return (usageTotals.keys + durationByEvents.keys)
+        .toSet()
+        .associateWith { packageName ->
+            maxOf(
+                usageTotals[packageName] ?: 0L,
+                durationByEvents[packageName] ?: 0L,
+            )
+        }
+}
+
 class UsageStatsRepository(
     private val context: Context,
 ) {
@@ -148,7 +162,7 @@ class UsageStatsRepository(
         dateKey: String,
         limit: Int,
     ): UsageSnapshot {
-        val usageStats = manager.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, startEpochMs, endEpochMs).orEmpty()
+        val usageStats = manager.queryAndAggregateUsageStats(startEpochMs, endEpochMs) ?: emptyMap()
         val durationByEvents = mutableMapOf<String, Long>()
         val launchCounts = mutableMapOf<String, Int>()
         val hourlyAccumulators = (0..23).associateWith { BucketAccumulator() }.toMutableMap()
@@ -216,13 +230,14 @@ class UsageStatsRepository(
 
         val labels = mutableMapOf<String, String>()
         val usageTotals = usageStats
-            .filter { it.packageName != context.packageName }
-            .associate { stat ->
-                labels[stat.packageName] = appLabelFor(stat.packageName)
-                stat.packageName to stat.totalTimeInForeground
+            .filterKeys { it != context.packageName }
+            .mapValues { (packageName, stat) ->
+                labels[packageName] = appLabelFor(packageName)
+                stat.totalTimeInForeground
             }
+        val mergedDurations = mergeForegroundDurations(usageTotals, durationByEvents)
 
-        val allPackages = (usageTotals.keys + durationByEvents.keys + launchCounts.keys).toSet()
+        val allPackages = (mergedDurations.keys + launchCounts.keys).toSet()
         allPackages.forEach { packageName ->
             labels.putIfAbsent(packageName, appLabelFor(packageName))
         }
@@ -232,10 +247,7 @@ class UsageStatsRepository(
                 AppUsageEntry(
                     packageName = packageName,
                     appLabel = labels[packageName].orEmpty().ifBlank { packageName },
-                    foregroundTimeMs = maxOf(
-                        usageTotals[packageName] ?: 0L,
-                        durationByEvents[packageName] ?: 0L,
-                    ),
+                    foregroundTimeMs = mergedDurations[packageName] ?: 0L,
                     launchCount = launchCounts[packageName] ?: 0,
                 )
             }
@@ -278,11 +290,7 @@ class UsageStatsRepository(
 
         return UsageSnapshot(
             dateKey = dateKey,
-            totalForegroundTimeMs = if (durationByEvents.isNotEmpty()) {
-                durationByEvents.values.sum()
-            } else {
-                usageTotals.values.sum()
-            },
+            totalForegroundTimeMs = mergedDurations.values.sum(),
             totalLaunchCount = launchCounts.values.sum(),
             entries = entries,
             hourlyBuckets = hourlyBuckets,

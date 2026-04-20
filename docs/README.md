@@ -12,14 +12,14 @@
 | Phase 2 (P2) | [phase-2-core-enhancements.md](phase-2-core-enhancements.md) | 睡眠算法优化 + 日记 Markdown 支持 | ~8h |
 | Phase 3 (P1+P4) | [phase-3-ai-chat-and-architecture.md](phase-3-ai-chat-and-architecture.md) | 目标迁移 + 想法架构重构 + 可配置卡片骨架 + AI 聊天小框 | ~20h |
 | Phase 4 (P3+P5) | [phase-4-advanced-features.md](phase-4-advanced-features.md) | 课表 ICS 导入 + Widget + WebDAV 备份/恢复 (暂缓前台精灵) | ~26h |
-| Phase 5 (P1.5) | [phase-5-principle-child-and-guardrail.md](phase-5-principle-child-and-guardrail.md) | Principle 子项层 + Guardrail 执行层 + Widget/晨报接线 | ~16h |
+| Phase 5 (P1.5) | [phase-5-principle-child-and-guardrail.md](phase-5-principle-child-and-guardrail.md) | Principle -> Rule 模型纠偏 + 可检测执行层 + 运行态卡片迁移 | ~16h |
 
 ## 补充策略笔记
 
 | 文件 | 内容 |
 |------|------|
-| [product-reference-and-principle-guardrail-notes.md](product-reference-and-principle-guardrail-notes.md) | 外部产品参考（Digital Wellbeing / one sec / StayFree / Opal / ScreenZen / Widget 指南）以及 Principle 与 Guardrail 的推荐建模 |
-| [phase-5-principle-child-and-guardrail.md](phase-5-principle-child-and-guardrail.md) | Principle 不降级为规则的前提下，引入 `Experiment / Guardrail` 子项层与 Guardrail 执行引擎的详细实施方案 |
+| [product-reference-and-principle-guardrail-notes.md](product-reference-and-principle-guardrail-notes.md) | 外部产品参考（Digital Wellbeing / one sec / StayFree / Opal / ScreenZen / Widget 指南）以及 `Principle -> Rule` 的推荐建模 |
+| [phase-5-principle-child-and-guardrail.md](phase-5-principle-child-and-guardrail.md) | `Principle -> Rule` 领域模型、可检测规则运行态边界，以及从旧 `PrincipleChild / Guardrail` 命名迁移的实施说明 |
 
 ## 三方审查后的最终优先级
 
@@ -101,11 +101,10 @@ P5：暂缓
 ## 数据库迁移路径
 
 ```
-v2 (当前) → v3: +smallJoy 字段 (Phase 1)
-           → v4: +thoughts 字段, thought→insight 迁移 (Phase 3)
+v5 (当前) → v6: 语义收敛到 `PrincipleRule*`（待实施）
 ```
 
-**重要**: 当前使用 `fallbackToDestructiveMigration()`，Phase 1 必须首先替换为显式迁移，否则任何 schema 变更会清空数据库。
+**重要**: 语义模型已经改成 `Principle -> Rule`，但当前数据库仍保留 `PrincipleChild* / Guardrail*` 旧命名。真正收口到 `PrincipleRule*` 时必须补显式迁移，不能依赖 destructive migration。
 
 ## 三方审查关键补充点
 

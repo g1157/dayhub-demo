@@ -69,15 +69,15 @@ import coil.compose.AsyncImagePainter
 import kotlinx.coroutines.launch
 import com.a1157.mobilehub.core.AppSettings
 import com.a1157.mobilehub.core.BilibiliSnapshot
+import com.a1157.mobilehub.core.DetectableRuleConditionEntity
+import com.a1157.mobilehub.core.DetectableRuleRuntimeEntity
+import com.a1157.mobilehub.core.DetectableRuleType
 import com.a1157.mobilehub.core.ExperimentalWhuPageCapture
-import com.a1157.mobilehub.core.GuardrailRuleEntity
-import com.a1157.mobilehub.core.GuardrailRuleType
-import com.a1157.mobilehub.core.GuardrailRuntimeEntity
 import com.a1157.mobilehub.core.HubModule
 import com.a1157.mobilehub.core.JournalEntryEntity
-import com.a1157.mobilehub.core.PrincipleChildEntity
-import com.a1157.mobilehub.core.PrincipleChildKind
 import com.a1157.mobilehub.core.PrincipleEntity
+import com.a1157.mobilehub.core.PrincipleRuleEntity
+import com.a1157.mobilehub.core.PrincipleRuleKind
 import com.a1157.mobilehub.core.calculateAcademicWeek
 import com.a1157.mobilehub.core.resolveTodayCourses
 import com.a1157.mobilehub.core.resolveWeekCourses
@@ -116,15 +116,15 @@ fun MobileHubApp(
     onUpdatePrinciple: (Long, String) -> Unit,
     onDeletePrinciple: (Long) -> Unit,
     onTogglePrinciple: (Long) -> Unit,
-    onAddPrincipleChild: (Long, PrincipleChildKind, String, String) -> Unit,
-    onUpdatePrincipleChild: (Long, String, String) -> Unit,
-    onDeletePrincipleChild: (Long) -> Unit,
-    onTogglePrincipleChild: (Long) -> Unit,
-    onAddGuardrailRule: (Long, String, GuardrailRuleType, Long?, Int?, Int?, Int?, Int) -> Unit,
-    onUpdateGuardrailRule: (Long, String, GuardrailRuleType, Long?, Int?, Int?, Int?, Int) -> Unit,
-    onDeleteGuardrailRule: (Long) -> Unit,
-    onToggleGuardrailRule: (Long, Boolean) -> Unit,
-    onRunGuardrailCheck: () -> Unit,
+    onAddPrincipleRule: (Long, PrincipleRuleKind, String, String) -> Unit,
+    onUpdatePrincipleRule: (Long, String, String) -> Unit,
+    onDeletePrincipleRule: (Long) -> Unit,
+    onTogglePrincipleRule: (Long) -> Unit,
+    onAddDetectableRuleCondition: (Long, String, DetectableRuleType, Long?, Int?, Int?, Int?, Int) -> Unit,
+    onUpdateDetectableRuleCondition: (Long, String, DetectableRuleType, Long?, Int?, Int?, Int?, Int) -> Unit,
+    onDeleteDetectableRuleCondition: (Long) -> Unit,
+    onToggleDetectableRuleCondition: (Long, Boolean) -> Unit,
+    onRunDetectableRuleCheck: () -> Unit,
     onRefreshBilibili: () -> Unit = {},
 ) {
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
@@ -253,6 +253,7 @@ fun MobileHubApp(
                 LifeHubTab.INSIGHTS -> ConfiguredInsightsScreen(
                     uiState = uiState,
                     onOpenUsageAccess = onOpenUsageAccess,
+                    onRunDetectableRuleCheck = onRunDetectableRuleCheck,
                     onRefreshScreenEvents = onRefreshScreenEvents,
                     onRefreshModule = onRefreshModule,
                     onRefreshBilibili = onRefreshBilibili,
@@ -270,24 +271,23 @@ fun MobileHubApp(
 
                 LifeHubTab.PRINCIPLES -> PrinciplesScreen(
                     principles = uiState.principles,
-                    principleChildren = uiState.principleChildren,
-                    guardrailRules = uiState.guardrailRules,
-                    guardrailRuntimes = uiState.guardrailRuntimes,
-                    topGuardrail = uiState.topGuardrail,
+                    principleRules = uiState.principleRules,
+                    detectableRuleConditions = uiState.detectableRuleConditions,
+                    detectableRuleRuntimes = uiState.detectableRuleRuntimes,
                     recentEntries = uiState.recentJournalEntries,
                     onAdd = onAddPrinciple,
                     onUpdate = onUpdatePrinciple,
                     onDelete = onDeletePrinciple,
                     onToggle = onTogglePrinciple,
-                    onAddChild = onAddPrincipleChild,
-                    onUpdateChild = onUpdatePrincipleChild,
-                    onDeleteChild = onDeletePrincipleChild,
-                    onToggleChild = onTogglePrincipleChild,
-                    onAddGuardrailRule = onAddGuardrailRule,
-                    onUpdateGuardrailRule = onUpdateGuardrailRule,
-                    onDeleteGuardrailRule = onDeleteGuardrailRule,
-                    onToggleGuardrailRule = onToggleGuardrailRule,
-                    onRunGuardrailCheck = onRunGuardrailCheck,
+                    onAddRule = onAddPrincipleRule,
+                    onUpdateRule = onUpdatePrincipleRule,
+                    onDeleteRule = onDeletePrincipleRule,
+                    onToggleRule = onTogglePrincipleRule,
+                    onAddDetectableCondition = onAddDetectableRuleCondition,
+                    onUpdateDetectableCondition = onUpdateDetectableRuleCondition,
+                    onDeleteDetectableCondition = onDeleteDetectableRuleCondition,
+                    onToggleDetectableCondition = onToggleDetectableRuleCondition,
+                    onRunDetectableRuleCheck = onRunDetectableRuleCheck,
                 )
             }
         }
@@ -1040,7 +1040,10 @@ private fun InsightBlockContent(
                         ) {
                             SecondaryAction("刷新睡眠") { onRefreshScreenEvents() }
                         }
-                        SleepCard(sleep = sleepData)
+                        SleepCard(
+                            sleep = sleepData,
+                            displayStartHour = uiState.settings.sleepTimelineStartHour,
+                        )
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1248,6 +1251,7 @@ private fun InsightBlockContent(
 private fun ConfiguredInsightsScreen(
     uiState: HubUiState,
     onOpenUsageAccess: () -> Unit,
+    onRunDetectableRuleCheck: () -> Unit,
     onRefreshScreenEvents: () -> Unit,
     onRefreshModule: (HubModule) -> Unit,
     onRefreshBilibili: () -> Unit,
@@ -1288,6 +1292,11 @@ private fun ConfiguredInsightsScreen(
             }
         }
 
+        RuleExecutionStatusCard(
+            uiState = uiState,
+            onRunDetectableRuleCheck = onRunDetectableRuleCheck,
+        )
+
         if (latestSnapshot == null) {
             if (visibleBlocks.any { it == InsightBlock.Schedule } && uiState.courseSchedule.courses.isNotEmpty()) {
                 ScheduleInsightCard(uiState = uiState)
@@ -1319,6 +1328,70 @@ private fun ConfiguredInsightsScreen(
         }
 
         Spacer(modifier = Modifier.height(8.dp))
+    }
+}
+
+@Composable
+private fun RuleExecutionStatusCard(
+    uiState: HubUiState,
+    onRunDetectableRuleCheck: () -> Unit,
+) {
+    val enabledRuleCount = remember(uiState.detectableRuleConditions) { uiState.detectableRuleConditions.count { it.isEnabled } }
+    val activeGuardrailCount = remember(uiState.principleRules) {
+        uiState.principleRules.count { it.kind == "guardrail" && it.isActive }
+    }
+    val subtitle = when {
+        uiState.topDetectableRule != null -> "当前最紧的是「${uiState.topDetectableRule.principleRuleTitle}」"
+        !uiState.usageAccessGranted -> "这里仅显示可检测规则；未授权 Usage Stats 前不会生成运行态。"
+        enabledRuleCount > 0 -> "已启用 $enabledRuleCount 条可检测规则，首次扫描后会在这里显示状态。"
+        activeGuardrailCount > 0 -> "你已经写了护栏型规则，但还没有挂上可检测条件。"
+        else -> "这里只显示能自动取证的规则；反思型、决策型规则仍留在原则页。"
+    }
+    val body = when {
+        uiState.topDetectableRule != null -> uiState.topDetectableRule.message
+        !uiState.usageAccessGranted -> "像「迷茫时选更难的一边」这类规则不会显示成手机运行态；只有能从 Usage Stats 取证的规则才会出现在这里。"
+        enabledRuleCount > 0 -> "如果你刚配置完规则，点一次「立即检查」即可写入首批运行态；否则后台会按周期扫描。"
+        activeGuardrailCount > 0 -> "当前这些规则还停留在语义层。只有补上包名、时段、阈值之类的可检测条件，才会进入运行态。"
+        else -> "原则页里的规则可以很宽，比如尝试型、反思型、决策型；这里只负责展示其中“可检测”的那一小部分。"
+    }
+
+    GlassCard(
+        accent = listOf(
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
+            MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+        ),
+    ) {
+        SectionHeader("RULE ENGINE", "可检测规则运行态", subtitle)
+        Text(
+            text = body,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        uiState.topDetectableRule?.let { detectableRule ->
+            Text(
+                text = "${guardrailStatusLabel(detectableRule.status)} · ${guardrailRuleTypeLabel(detectableRule.conditionType)} · ${detectableRule.packageName}",
+                style = MaterialTheme.typography.labelLarge,
+                color = guardrailStatusColor(detectableRule.status),
+            )
+            Text(
+                text = "对应原则：${detectableRule.principleContent}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            PrimaryAction("立即检查", onClick = onRunDetectableRuleCheck)
+            uiState.topDetectableRule?.lastTriggeredAtEpochMs?.let {
+                Text(
+                    text = "最近触发 ${formatGuardrailTimestamp(it)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
 }
 
@@ -2141,7 +2214,7 @@ private data class ThoughtCandidate(
 
 private data class PrincipleChildEditorState(
     val principleId: Long,
-    val kind: PrincipleChildKind,
+    val kind: PrincipleRuleKind,
     val childId: Long? = null,
     val initialTitle: String = "",
     val initialNote: String = "",
@@ -2151,7 +2224,7 @@ private data class GuardrailRuleEditorState(
     val childId: Long,
     val ruleId: Long? = null,
     val initialPackageName: String = "",
-    val initialRuleType: GuardrailRuleType = GuardrailRuleType.QUIET_HOURS_NO_OPEN,
+    val initialRuleType: DetectableRuleType = DetectableRuleType.QUIET_HOURS_NO_OPEN,
     val initialThresholdMs: Long? = null,
     val initialThresholdLaunchCount: Int? = null,
     val initialWindowStartMinuteOfDay: Int? = 22 * 60 + 30,
@@ -2192,24 +2265,23 @@ private fun normalizeThoughtCandidate(line: String): String? {
 @Composable
 private fun PrinciplesScreen(
     principles: List<PrincipleEntity>,
-    principleChildren: List<PrincipleChildEntity>,
-    guardrailRules: List<GuardrailRuleEntity>,
-    guardrailRuntimes: List<GuardrailRuntimeEntity>,
-    topGuardrail: GuardrailOverviewUi?,
+    principleRules: List<PrincipleRuleEntity>,
+    detectableRuleConditions: List<DetectableRuleConditionEntity>,
+    detectableRuleRuntimes: List<DetectableRuleRuntimeEntity>,
     recentEntries: List<JournalEntryEntity>,
     onAdd: (String, String) -> Unit,
     onUpdate: (Long, String) -> Unit,
     onDelete: (Long) -> Unit,
     onToggle: (Long) -> Unit,
-    onAddChild: (Long, PrincipleChildKind, String, String) -> Unit,
-    onUpdateChild: (Long, String, String) -> Unit,
-    onDeleteChild: (Long) -> Unit,
-    onToggleChild: (Long) -> Unit,
-    onAddGuardrailRule: (Long, String, GuardrailRuleType, Long?, Int?, Int?, Int?, Int) -> Unit,
-    onUpdateGuardrailRule: (Long, String, GuardrailRuleType, Long?, Int?, Int?, Int?, Int) -> Unit,
-    onDeleteGuardrailRule: (Long) -> Unit,
-    onToggleGuardrailRule: (Long, Boolean) -> Unit,
-    onRunGuardrailCheck: () -> Unit,
+    onAddRule: (Long, PrincipleRuleKind, String, String) -> Unit,
+    onUpdateRule: (Long, String, String) -> Unit,
+    onDeleteRule: (Long) -> Unit,
+    onToggleRule: (Long) -> Unit,
+    onAddDetectableCondition: (Long, String, DetectableRuleType, Long?, Int?, Int?, Int?, Int) -> Unit,
+    onUpdateDetectableCondition: (Long, String, DetectableRuleType, Long?, Int?, Int?, Int?, Int) -> Unit,
+    onDeleteDetectableCondition: (Long) -> Unit,
+    onToggleDetectableCondition: (Long, Boolean) -> Unit,
+    onRunDetectableRuleCheck: () -> Unit,
 ) {
     var showAddDialog by rememberSaveable { mutableStateOf(false) }
     var showThoughtPicker by rememberSaveable { mutableStateOf(false) }
@@ -2228,9 +2300,9 @@ private fun PrinciplesScreen(
     val thoughtCandidates = remember(recentEntries, existingInsights) {
         buildThoughtCandidates(recentEntries, existingInsights)
     }
-    val childMap = remember(principleChildren) { principleChildren.groupBy { it.principleId } }
-    val ruleMap = remember(guardrailRules) { guardrailRules.groupBy { it.childId } }
-    val runtimeMap = remember(guardrailRuntimes) { guardrailRuntimes.associateBy { it.ruleId } }
+    val ruleMap = remember(principleRules) { principleRules.groupBy { it.principleId } }
+    val detectableConditionMap = remember(detectableRuleConditions) { detectableRuleConditions.groupBy { it.principleRuleId } }
+    val detectableRuntimeMap = remember(detectableRuleRuntimes) { detectableRuleRuntimes.associateBy { it.conditionId } }
 
     Column(
         modifier = Modifier
@@ -2247,49 +2319,6 @@ private fun PrinciplesScreen(
         ) {
             Text("原则", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
             PrimaryAction("+ 新增") { showAddDialog = true }
-        }
-
-        GlassCard(
-            accent = listOf(
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
-                MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-            ),
-        ) {
-            SectionHeader(
-                "EXECUTION",
-                "Guardrail 运行态",
-                topGuardrail?.let { "当前最紧的是「${it.childTitle}」" } ?: "还没有 Guardrail 运行数据",
-            )
-            Text(
-                text = topGuardrail?.message ?: "添加 Guardrail 后，可在这里看到最紧护栏与手动检查入口。",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            topGuardrail?.let { guardrail ->
-                Text(
-                    text = "${guardrailStatusLabel(guardrail.status)} · ${guardrailRuleTypeLabel(guardrail.ruleType)} · ${guardrail.packageName}",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = guardrailStatusColor(guardrail.status),
-                )
-                Text(
-                    text = "服务原则：${guardrail.principleContent}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                PrimaryAction("立即检查", onClick = onRunGuardrailCheck)
-                topGuardrail?.lastTriggeredAtEpochMs?.let {
-                    Text(
-                        text = "最近触发 ${formatGuardrailTimestamp(it)}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
         }
 
         // Group by category
@@ -2329,9 +2358,9 @@ private fun PrinciplesScreen(
                 )
 
                 items.forEach { principle ->
-                    val children = childMap[principle.id].orEmpty()
-                    val experiments = children.filter { it.kind == "experiment" }
-                    val guardrails = children.filter { it.kind == "guardrail" }
+                    val rules = ruleMap[principle.id].orEmpty()
+                    val experiments = rules.filter { it.kind == "experiment" }
+                    val guardrails = rules.filter { it.kind == "guardrail" }
                     val expanded = expandedPrincipleId == principle.id
 
                     Column(
@@ -2359,7 +2388,7 @@ private fun PrinciplesScreen(
                                     else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
                                 )
                                 Text(
-                                    text = "${experiments.size} 个 experiment · ${guardrails.size} 个 guardrail",
+                                    text = "${experiments.size} 条尝试型规则 · ${guardrails.size} 条护栏型规则",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -2374,53 +2403,53 @@ private fun PrinciplesScreen(
                         if (expanded) {
                             PrincipleExecutionPanel(
                                 principle = principle,
-                                children = children,
-                                ruleMap = ruleMap,
-                                runtimeMap = runtimeMap,
+                                rules = rules,
+                                detectableConditionMap = detectableConditionMap,
+                                detectableRuntimeMap = detectableRuntimeMap,
                                 onTogglePrinciple = { onToggle(principle.id) },
                                 onEditPrinciple = { editingId = principle.id },
                                 onAddExperiment = {
                                     childEditorState = PrincipleChildEditorState(
                                         principleId = principle.id,
-                                        kind = PrincipleChildKind.EXPERIMENT,
+                                        kind = PrincipleRuleKind.EXPERIMENT,
                                     )
                                 },
                                 onAddGuardrail = {
                                     childEditorState = PrincipleChildEditorState(
                                         principleId = principle.id,
-                                        kind = PrincipleChildKind.GUARDRAIL,
+                                        kind = PrincipleRuleKind.GUARDRAIL,
                                     )
                                 },
-                                onEditChild = { child ->
+                                onEditRuleItem = { rule ->
                                     childEditorState = PrincipleChildEditorState(
                                         principleId = principle.id,
-                                        kind = if (child.kind == "experiment") PrincipleChildKind.EXPERIMENT else PrincipleChildKind.GUARDRAIL,
-                                        childId = child.id,
-                                        initialTitle = child.title,
-                                        initialNote = child.note,
+                                        kind = if (rule.kind == "experiment") PrincipleRuleKind.EXPERIMENT else PrincipleRuleKind.GUARDRAIL,
+                                        childId = rule.id,
+                                        initialTitle = rule.title,
+                                        initialNote = rule.note,
                                     )
                                 },
-                                onToggleChild = onToggleChild,
-                                onDeleteChild = onDeleteChild,
-                                onAddRule = { child ->
-                                    ruleEditorState = GuardrailRuleEditorState(childId = child.id)
+                                onToggleRuleItem = onToggleRule,
+                                onDeleteRuleItem = onDeleteRule,
+                                onAddDetectableCondition = { rule ->
+                                    ruleEditorState = GuardrailRuleEditorState(childId = rule.id)
                                 },
-                                onEditRule = { rule ->
+                                onEditDetectableCondition = { condition ->
                                     ruleEditorState = GuardrailRuleEditorState(
-                                        childId = rule.childId,
-                                        ruleId = rule.id,
-                                        initialPackageName = rule.targetPackageName,
-                                        initialRuleType = parseGuardrailRuleType(rule.ruleType),
-                                        initialThresholdMs = rule.thresholdMs,
-                                        initialThresholdLaunchCount = rule.thresholdLaunchCount,
-                                        initialWindowStartMinuteOfDay = rule.windowStartMinuteOfDay,
-                                        initialWindowEndMinuteOfDay = rule.windowEndMinuteOfDay,
-                                        initialCooldownMinutes = rule.cooldownMinutes,
+                                        childId = condition.principleRuleId,
+                                        ruleId = condition.id,
+                                        initialPackageName = condition.targetPackageName,
+                                        initialRuleType = parseGuardrailRuleType(condition.conditionType),
+                                        initialThresholdMs = condition.thresholdMs,
+                                        initialThresholdLaunchCount = condition.thresholdLaunchCount,
+                                        initialWindowStartMinuteOfDay = condition.windowStartMinuteOfDay,
+                                        initialWindowEndMinuteOfDay = condition.windowEndMinuteOfDay,
+                                        initialCooldownMinutes = condition.cooldownMinutes,
                                     )
                                 },
-                                onToggleRule = onToggleGuardrailRule,
-                                onDeleteRule = onDeleteGuardrailRule,
-                                onRunGuardrailCheck = onRunGuardrailCheck,
+                                onToggleDetectableCondition = onToggleDetectableCondition,
+                                onDeleteDetectableCondition = onDeleteDetectableCondition,
+                                onRunDetectableRuleCheck = onRunDetectableRuleCheck,
                             )
                         }
                     }
@@ -2474,15 +2503,15 @@ private fun PrinciplesScreen(
             onDismiss = { childEditorState = null },
             onConfirm = { title, note ->
                 if (editor.childId != null) {
-                    onUpdateChild(editor.childId, title, note)
+                    onUpdateRule(editor.childId, title, note)
                 } else {
-                    onAddChild(editor.principleId, editor.kind, title, note)
+                    onAddRule(editor.principleId, editor.kind, title, note)
                 }
                 childEditorState = null
             },
             onDelete = if (editor.childId != null) {
                 {
-                    onDeleteChild(editor.childId)
+                    onDeleteRule(editor.childId)
                     childEditorState = null
                 }
             } else {
@@ -2503,7 +2532,7 @@ private fun PrinciplesScreen(
             onDismiss = { ruleEditorState = null },
             onConfirm = { packageName, ruleType, thresholdMs, thresholdLaunchCount, startMinute, endMinute, cooldownMinutes ->
                 if (editor.ruleId != null) {
-                    onUpdateGuardrailRule(
+                    onUpdateDetectableCondition(
                         editor.ruleId,
                         packageName,
                         ruleType,
@@ -2514,7 +2543,7 @@ private fun PrinciplesScreen(
                         cooldownMinutes,
                     )
                 } else {
-                    onAddGuardrailRule(
+                    onAddDetectableCondition(
                         editor.childId,
                         packageName,
                         ruleType,
@@ -2529,7 +2558,7 @@ private fun PrinciplesScreen(
             },
             onDelete = if (editor.ruleId != null) {
                 {
-                    onDeleteGuardrailRule(editor.ruleId)
+                    onDeleteDetectableCondition(editor.ruleId)
                     ruleEditorState = null
                 }
             } else {
@@ -2563,24 +2592,24 @@ private fun PrinciplesScreen(
 @Composable
 private fun PrincipleExecutionPanel(
     principle: PrincipleEntity,
-    children: List<PrincipleChildEntity>,
-    ruleMap: Map<Long, List<GuardrailRuleEntity>>,
-    runtimeMap: Map<Long, GuardrailRuntimeEntity>,
+    rules: List<PrincipleRuleEntity>,
+    detectableConditionMap: Map<Long, List<DetectableRuleConditionEntity>>,
+    detectableRuntimeMap: Map<Long, DetectableRuleRuntimeEntity>,
     onTogglePrinciple: () -> Unit,
     onEditPrinciple: () -> Unit,
     onAddExperiment: () -> Unit,
     onAddGuardrail: () -> Unit,
-    onEditChild: (PrincipleChildEntity) -> Unit,
-    onToggleChild: (Long) -> Unit,
-    onDeleteChild: (Long) -> Unit,
-    onAddRule: (PrincipleChildEntity) -> Unit,
-    onEditRule: (GuardrailRuleEntity) -> Unit,
-    onToggleRule: (Long, Boolean) -> Unit,
-    onDeleteRule: (Long) -> Unit,
-    onRunGuardrailCheck: () -> Unit,
+    onEditRuleItem: (PrincipleRuleEntity) -> Unit,
+    onToggleRuleItem: (Long) -> Unit,
+    onDeleteRuleItem: (Long) -> Unit,
+    onAddDetectableCondition: (PrincipleRuleEntity) -> Unit,
+    onEditDetectableCondition: (DetectableRuleConditionEntity) -> Unit,
+    onToggleDetectableCondition: (Long, Boolean) -> Unit,
+    onDeleteDetectableCondition: (Long) -> Unit,
+    onRunDetectableRuleCheck: () -> Unit,
 ) {
-    val experiments = remember(children) { children.filter { it.kind == "experiment" } }
-    val guardrails = remember(children) { children.filter { it.kind == "guardrail" } }
+    val experiments = remember(rules) { rules.filter { it.kind == "experiment" } }
+    val guardrails = remember(rules) { rules.filter { it.kind == "guardrail" } }
 
     Box(
         modifier = Modifier
@@ -2594,20 +2623,20 @@ private fun PrincipleExecutionPanel(
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             ToggleRow(
                 title = "原则生效",
-                summary = if (principle.isActive) "这条方向会驱动下方 Experiment / Guardrail。" else "当前已停用，下方子项不会参与运行。",
+                summary = if (principle.isActive) "这条方向会驱动下方规则；这里只是按尝试型 / 护栏型分开展示。" else "当前已停用，下方规则不会参与运行。",
                 checked = principle.isActive,
                 onCheckedChange = { onTogglePrinciple() },
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SecondaryAction("编辑原则", onClick = onEditPrinciple)
-                SecondaryAction("立即检查", onClick = onRunGuardrailCheck)
+                SecondaryAction("立即检查", onClick = onRunDetectableRuleCheck)
             }
 
             PrincipleChildSection(
-                title = "Experiments",
-                subtitle = "适合正向尝试，不直接变成限制规则。",
-                emptyLabel = "还没有 Experiment。",
-                addLabel = "+ 添加 Experiment",
+                title = "尝试型规则",
+                subtitle = "用于把原则落成正向尝试，例如新增体验、主动探索、刻意练习。",
+                emptyLabel = "还没有尝试型规则。",
+                addLabel = "+ 添加尝试型规则",
                 isEmpty = experiments.isEmpty(),
                 onAdd = onAddExperiment,
             ) {
@@ -2615,18 +2644,18 @@ private fun PrincipleExecutionPanel(
                     ChildCard(
                         child = child,
                         summary = child.note.ifBlank { "正向尝试项" },
-                        onEdit = { onEditChild(child) },
-                        onToggle = { onToggleChild(child.id) },
-                        onDelete = { onDeleteChild(child.id) },
+                        onEdit = { onEditRuleItem(child) },
+                        onToggle = { onToggleRuleItem(child.id) },
+                        onDelete = { onDeleteRuleItem(child.id) },
                     )
                 }
             }
 
             PrincipleChildSection(
-                title = "Guardrails",
-                subtitle = "Guardrail 是 Principle 的执行护栏，不等于 Principle 本身。",
-                emptyLabel = "还没有 Guardrail。",
-                addLabel = "+ 添加 Guardrail",
+                title = "护栏型规则",
+                subtitle = "用于保护原则不被日常惯性侵蚀；其中只有可检测的部分才会进入运行态。",
+                emptyLabel = "还没有护栏型规则。",
+                addLabel = "+ 添加护栏型规则",
                 isEmpty = guardrails.isEmpty(),
                 onAdd = onAddGuardrail,
             ) {
@@ -2634,31 +2663,31 @@ private fun PrincipleExecutionPanel(
                     ChildCard(
                         child = child,
                         summary = child.note.ifBlank { "建议至少挂一条规则，才能变成可检测的护栏。" },
-                        onEdit = { onEditChild(child) },
-                        onToggle = { onToggleChild(child.id) },
-                        onDelete = { onDeleteChild(child.id) },
+                        onEdit = { onEditRuleItem(child) },
+                        onToggle = { onToggleRuleItem(child.id) },
+                        onDelete = { onDeleteRuleItem(child.id) },
                     ) {
-                        val rules = ruleMap[child.id].orEmpty()
-                        if (rules.isEmpty()) {
+                        val conditions = detectableConditionMap[child.id].orEmpty()
+                        if (conditions.isEmpty()) {
                             Text(
-                                text = "还没有规则，当前 Guardrail 只停留在语义层。",
+                                text = "还没有可检测条件；当前这条护栏型规则仍停留在语义层。",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         } else {
-                            rules.forEach { rule ->
+                            conditions.forEach { condition ->
                                 GuardrailRuleCard(
-                                    rule = rule,
-                                    runtime = runtimeMap[rule.id],
-                                    onEdit = { onEditRule(rule) },
-                                    onToggle = { enabled -> onToggleRule(rule.id, enabled) },
-                                    onDelete = { onDeleteRule(rule.id) },
+                                    rule = condition,
+                                    runtime = detectableRuntimeMap[condition.id],
+                                    onEdit = { onEditDetectableCondition(condition) },
+                                    onToggle = { enabled -> onToggleDetectableCondition(condition.id, enabled) },
+                                    onDelete = { onDeleteDetectableCondition(condition.id) },
                                 )
                             }
                         }
                         SecondaryAction(
-                            label = if (rules.isEmpty()) "+ 新增规则" else "+ 再加一条规则",
-                            onClick = { onAddRule(child) },
+                            label = if (conditions.isEmpty()) "+ 新增可检测条件" else "+ 再加一条可检测条件",
+                            onClick = { onAddDetectableCondition(child) },
                         )
                     }
                 }
@@ -2719,7 +2748,7 @@ private fun PrincipleChildSection(
 
 @Composable
 private fun ChildCard(
-    child: PrincipleChildEntity,
+    child: PrincipleRuleEntity,
     summary: String,
     onEdit: () -> Unit,
     onToggle: () -> Unit,
@@ -2753,8 +2782,8 @@ private fun ChildCard(
 
 @Composable
 private fun GuardrailRuleCard(
-    rule: GuardrailRuleEntity,
-    runtime: GuardrailRuntimeEntity?,
+    rule: DetectableRuleConditionEntity,
+    runtime: DetectableRuleRuntimeEntity?,
     onEdit: () -> Unit,
     onToggle: (Boolean) -> Unit,
     onDelete: () -> Unit,
@@ -2955,7 +2984,7 @@ private fun PrincipleEditDialog(
 
 @Composable
 private fun PrincipleChildEditDialog(
-    kind: PrincipleChildKind,
+    kind: PrincipleRuleKind,
     initialTitle: String,
     initialNote: String,
     onDismiss: () -> Unit,
@@ -2964,7 +2993,7 @@ private fun PrincipleChildEditDialog(
 ) {
     var title by remember { mutableStateOf(initialTitle) }
     var note by remember { mutableStateOf(initialNote) }
-    val label = if (kind == PrincipleChildKind.EXPERIMENT) "Experiment" else "Guardrail"
+    val label = if (kind == PrincipleRuleKind.EXPERIMENT) "尝试型规则" else "护栏型规则"
 
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismiss,
@@ -2972,10 +3001,10 @@ private fun PrincipleChildEditDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    text = if (kind == PrincipleChildKind.EXPERIMENT) {
-                        "Experiment 适合记录正向尝试，不直接变成限制。"
+                    text = if (kind == PrincipleRuleKind.EXPERIMENT) {
+                        "尝试型规则适合把原则落成正向尝试，不直接变成限制。"
                     } else {
-                        "Guardrail 是为了保护 Principle 的可执行护栏。"
+                        "护栏型规则用于保护某条原则；只有能自动取证的部分才会进入运行态。"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -3025,14 +3054,14 @@ private fun PrincipleChildEditDialog(
 @Composable
 private fun GuardrailRuleEditDialog(
     initialPackageName: String,
-    initialRuleType: GuardrailRuleType,
+    initialRuleType: DetectableRuleType,
     initialThresholdMs: Long?,
     initialThresholdLaunchCount: Int?,
     initialWindowStartMinuteOfDay: Int?,
     initialWindowEndMinuteOfDay: Int?,
     initialCooldownMinutes: Int,
     onDismiss: () -> Unit,
-    onConfirm: (String, GuardrailRuleType, Long?, Int?, Int?, Int?, Int) -> Unit,
+    onConfirm: (String, DetectableRuleType, Long?, Int?, Int?, Int?, Int) -> Unit,
     onDelete: (() -> Unit)?,
 ) {
     var packageName by remember { mutableStateOf(initialPackageName) }
@@ -3050,10 +3079,10 @@ private fun GuardrailRuleEditDialog(
     val parsedCooldown = cooldownMinutes.toIntOrNull()?.takeIf { it > 0 }
 
     val canSave = packageName.isNotBlank() && parsedCooldown != null && when (selectedRuleType) {
-        GuardrailRuleType.DAILY_LIMIT_MS -> parsedThresholdMs != null
-        GuardrailRuleType.LAUNCH_COUNT_LIMIT -> parsedThresholdLaunchCount != null
-        GuardrailRuleType.QUIET_HOURS_NO_OPEN -> parsedStartMinute != null && parsedEndMinute != null
-        GuardrailRuleType.SESSION_LIMIT_MS -> false
+        DetectableRuleType.DAILY_LIMIT_MS -> parsedThresholdMs != null
+        DetectableRuleType.LAUNCH_COUNT_LIMIT -> parsedThresholdLaunchCount != null
+        DetectableRuleType.QUIET_HOURS_NO_OPEN -> parsedStartMinute != null && parsedEndMinute != null
+        DetectableRuleType.SESSION_LIMIT_MS -> false
     }
 
     androidx.compose.material3.AlertDialog(
@@ -3074,9 +3103,9 @@ private fun GuardrailRuleEditDialog(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     listOf(
-                        GuardrailRuleType.QUIET_HOURS_NO_OPEN,
-                        GuardrailRuleType.DAILY_LIMIT_MS,
-                        GuardrailRuleType.LAUNCH_COUNT_LIMIT,
+                        DetectableRuleType.QUIET_HOURS_NO_OPEN,
+                        DetectableRuleType.DAILY_LIMIT_MS,
+                        DetectableRuleType.LAUNCH_COUNT_LIMIT,
                     ).forEach { ruleType ->
                         val selected = selectedRuleType == ruleType
                         Box(
@@ -3099,7 +3128,7 @@ private fun GuardrailRuleEditDialog(
                     }
                 }
                 when (selectedRuleType) {
-                    GuardrailRuleType.DAILY_LIMIT_MS -> {
+                    DetectableRuleType.DAILY_LIMIT_MS -> {
                         androidx.compose.material3.OutlinedTextField(
                             value = thresholdMinutes,
                             onValueChange = { thresholdMinutes = it.filter(Char::isDigit) },
@@ -3110,7 +3139,7 @@ private fun GuardrailRuleEditDialog(
                         )
                     }
 
-                    GuardrailRuleType.LAUNCH_COUNT_LIMIT -> {
+                    DetectableRuleType.LAUNCH_COUNT_LIMIT -> {
                         androidx.compose.material3.OutlinedTextField(
                             value = thresholdLaunchCount,
                             onValueChange = { thresholdLaunchCount = it.filter(Char::isDigit) },
@@ -3121,7 +3150,7 @@ private fun GuardrailRuleEditDialog(
                         )
                     }
 
-                    GuardrailRuleType.QUIET_HOURS_NO_OPEN -> {
+                    DetectableRuleType.QUIET_HOURS_NO_OPEN -> {
                         androidx.compose.material3.OutlinedTextField(
                             value = startTime,
                             onValueChange = { startTime = it },
@@ -3140,7 +3169,7 @@ private fun GuardrailRuleEditDialog(
                         )
                     }
 
-                    GuardrailRuleType.SESSION_LIMIT_MS -> Unit
+                    DetectableRuleType.SESSION_LIMIT_MS -> Unit
                 }
                 androidx.compose.material3.OutlinedTextField(
                     value = cooldownMinutes,
@@ -3158,10 +3187,10 @@ private fun GuardrailRuleEditDialog(
                     onConfirm(
                         packageName.trim(),
                         selectedRuleType,
-                        if (selectedRuleType == GuardrailRuleType.DAILY_LIMIT_MS) parsedThresholdMs else null,
-                        if (selectedRuleType == GuardrailRuleType.LAUNCH_COUNT_LIMIT) parsedThresholdLaunchCount else null,
-                        if (selectedRuleType == GuardrailRuleType.QUIET_HOURS_NO_OPEN) parsedStartMinute else null,
-                        if (selectedRuleType == GuardrailRuleType.QUIET_HOURS_NO_OPEN) parsedEndMinute else null,
+                        if (selectedRuleType == DetectableRuleType.DAILY_LIMIT_MS) parsedThresholdMs else null,
+                        if (selectedRuleType == DetectableRuleType.LAUNCH_COUNT_LIMIT) parsedThresholdLaunchCount else null,
+                        if (selectedRuleType == DetectableRuleType.QUIET_HOURS_NO_OPEN) parsedStartMinute else null,
+                        if (selectedRuleType == DetectableRuleType.QUIET_HOURS_NO_OPEN) parsedEndMinute else null,
                         parsedCooldown ?: 30,
                     )
                 },
@@ -3185,34 +3214,34 @@ private fun GuardrailRuleEditDialog(
     )
 }
 
-private fun parseGuardrailRuleType(value: String): GuardrailRuleType {
-    return GuardrailRuleType.entries.firstOrNull { it.name.lowercase() == value } ?: GuardrailRuleType.QUIET_HOURS_NO_OPEN
+private fun parseGuardrailRuleType(value: String): DetectableRuleType {
+    return DetectableRuleType.entries.firstOrNull { it.name.lowercase() == value } ?: DetectableRuleType.QUIET_HOURS_NO_OPEN
 }
 
-private fun buildGuardrailRuleTitle(rule: GuardrailRuleEntity): String {
-    return when (parseGuardrailRuleType(rule.ruleType)) {
-        GuardrailRuleType.DAILY_LIMIT_MS -> "${rule.targetPackageName} 每日时长限制"
-        GuardrailRuleType.LAUNCH_COUNT_LIMIT -> "${rule.targetPackageName} 每日打开次数限制"
-        GuardrailRuleType.QUIET_HOURS_NO_OPEN -> "${rule.targetPackageName} 静默时段"
-        GuardrailRuleType.SESSION_LIMIT_MS -> "${rule.targetPackageName} 单次会话限制"
+private fun buildGuardrailRuleTitle(rule: DetectableRuleConditionEntity): String {
+    return when (parseGuardrailRuleType(rule.conditionType)) {
+        DetectableRuleType.DAILY_LIMIT_MS -> "${rule.targetPackageName} 每日时长限制"
+        DetectableRuleType.LAUNCH_COUNT_LIMIT -> "${rule.targetPackageName} 每日打开次数限制"
+        DetectableRuleType.QUIET_HOURS_NO_OPEN -> "${rule.targetPackageName} 静默时段"
+        DetectableRuleType.SESSION_LIMIT_MS -> "${rule.targetPackageName} 单次会话限制"
     }
 }
 
-private fun buildGuardrailRuleSubtitle(rule: GuardrailRuleEntity): String {
-    return when (parseGuardrailRuleType(rule.ruleType)) {
-        GuardrailRuleType.DAILY_LIMIT_MS -> "上限 ${rule.thresholdMs?.let(::formatDuration) ?: "未设置"} · 冷却 ${rule.cooldownMinutes} 分钟"
-        GuardrailRuleType.LAUNCH_COUNT_LIMIT -> "上限 ${rule.thresholdLaunchCount ?: 0} 次 · 冷却 ${rule.cooldownMinutes} 分钟"
-        GuardrailRuleType.QUIET_HOURS_NO_OPEN -> "时段 ${formatMinuteOfDay(rule.windowStartMinuteOfDay)} - ${formatMinuteOfDay(rule.windowEndMinuteOfDay)} · 冷却 ${rule.cooldownMinutes} 分钟"
-        GuardrailRuleType.SESSION_LIMIT_MS -> "预留类型"
+private fun buildGuardrailRuleSubtitle(rule: DetectableRuleConditionEntity): String {
+    return when (parseGuardrailRuleType(rule.conditionType)) {
+        DetectableRuleType.DAILY_LIMIT_MS -> "上限 ${rule.thresholdMs?.let(::formatDuration) ?: "未设置"} · 冷却 ${rule.cooldownMinutes} 分钟"
+        DetectableRuleType.LAUNCH_COUNT_LIMIT -> "上限 ${rule.thresholdLaunchCount ?: 0} 次 · 冷却 ${rule.cooldownMinutes} 分钟"
+        DetectableRuleType.QUIET_HOURS_NO_OPEN -> "时段 ${formatMinuteOfDay(rule.windowStartMinuteOfDay)} - ${formatMinuteOfDay(rule.windowEndMinuteOfDay)} · 冷却 ${rule.cooldownMinutes} 分钟"
+        DetectableRuleType.SESSION_LIMIT_MS -> "预留类型"
     }
 }
 
-private fun guardrailRuleTypeLabel(ruleType: GuardrailRuleType): String {
+private fun guardrailRuleTypeLabel(ruleType: DetectableRuleType): String {
     return when (ruleType) {
-        GuardrailRuleType.DAILY_LIMIT_MS -> "每日时长"
-        GuardrailRuleType.QUIET_HOURS_NO_OPEN -> "静默时段"
-        GuardrailRuleType.LAUNCH_COUNT_LIMIT -> "打开次数"
-        GuardrailRuleType.SESSION_LIMIT_MS -> "单次会话"
+        DetectableRuleType.DAILY_LIMIT_MS -> "每日时长"
+        DetectableRuleType.QUIET_HOURS_NO_OPEN -> "静默时段"
+        DetectableRuleType.LAUNCH_COUNT_LIMIT -> "打开次数"
+        DetectableRuleType.SESSION_LIMIT_MS -> "单次会话"
     }
 }
 
@@ -3527,6 +3556,12 @@ private fun SettingsScreen(
             SettingField("Sync Interval Hours", form.syncIntervalHours, "6", keyboardType = KeyboardType.Number, error = validateInt(form.syncIntervalHours, 1, 48)) { form = form.copy(syncIntervalHours = it.filter(Char::isDigit)) }
             SettingField("Retention Days", form.retentionDays, "3", keyboardType = KeyboardType.Number, error = validateInt(form.retentionDays, 1, 30)) { form = form.copy(retentionDays = it.filter(Char::isDigit)) }
             SettingField("Usage Top Packages", form.usageStatsTopPackages, "8", keyboardType = KeyboardType.Number, error = validateInt(form.usageStatsTopPackages, 1, 50)) { form = form.copy(usageStatsTopPackages = it.filter(Char::isDigit)) }
+            SettingField("Sleep Timeline Start Hour", form.sleepTimelineStartHour, "4", keyboardType = KeyboardType.Number, error = validateInt(form.sleepTimelineStartHour, 0, 23)) { form = form.copy(sleepTimelineStartHour = it.filter(Char::isDigit)) }
+            Text(
+                text = "控制睡眠卡 24 小时时轴的起点。默认 4 表示按逻辑日 04:00 → 次日 04:00 展示。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
 
         // ── Save ──
@@ -3542,6 +3577,7 @@ private fun SettingsScreen(
             form.syncIntervalHours to (1 to 48),
             form.retentionDays to (1 to 30),
             form.usageStatsTopPackages to (1 to 50),
+            form.sleepTimelineStartHour to (0 to 23),
         ).any { (value, range) -> validateInt(value, range.first, range.second) != null } ||
             validateDate(form.semesterStartDate) != null
 

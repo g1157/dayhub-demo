@@ -170,9 +170,9 @@ class GuardrailEvaluatorTest {
     ): GuardrailRuleEntity {
         return GuardrailRuleEntity(
             id = 21,
-            childId = 11,
+            principleRuleId = 11,
             targetPackageName = TEST_PACKAGE,
-            ruleType = ruleType.name.lowercase(),
+            conditionType = ruleType.name.lowercase(),
             thresholdMs = thresholdMs,
             thresholdLaunchCount = thresholdLaunchCount,
             windowStartMinuteOfDay = windowStartMinuteOfDay,

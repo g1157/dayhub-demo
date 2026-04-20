@@ -146,50 +146,50 @@ interface PrincipleDao {
     suspend fun getById(id: Long): PrincipleEntity?
 }
 
-// ─── Principle Children / Guardrails ───────────────────────────────────────────
+// ─── Principle Rules / Detectable Rule Execution ──────────────────────────────
 
-enum class PrincipleChildKind {
+enum class PrincipleRuleKind {
     EXPERIMENT,
     GUARDRAIL,
 }
 
-enum class GuardrailRuleType {
+enum class DetectableRuleType {
     DAILY_LIMIT_MS,
     QUIET_HOURS_NO_OPEN,
     LAUNCH_COUNT_LIMIT,
     SESSION_LIMIT_MS,
 }
 
-enum class GuardrailActionType {
+enum class DetectableRuleActionType {
     RECORD_ONLY,
     NOTIFY,
     FRICTION,
 }
 
-enum class GuardrailStatus {
+enum class DetectableRuleStatus {
     SAFE,
     WARNING,
     VIOLATED,
 }
 
-enum class GuardrailTriggerSource {
+enum class DetectableRuleTriggerSource {
     WORKER,
     MANUAL_SYNC,
     ACCESSIBILITY,
 }
 
 @Entity(
-    tableName = "principle_children",
+    tableName = "principle_rules",
     indices = [
         Index("principleId"),
         Index("kind"),
         Index("isActive"),
     ],
 )
-data class PrincipleChildEntity(
+data class PrincipleRuleEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val principleId: Long,
-    val kind: String,                        // "experiment" | "guardrail"
+    val kind: String,
     val title: String,
     val note: String = "",
     val sortOrder: Int = 0,
@@ -199,33 +199,33 @@ data class PrincipleChildEntity(
 )
 
 @Entity(
-    tableName = "guardrail_rules",
+    tableName = "detectable_rule_conditions",
     indices = [
-        Index("childId"),
+        Index("principleRuleId"),
         Index("isEnabled"),
         Index("targetPackageName"),
     ],
 )
-data class GuardrailRuleEntity(
+data class DetectableRuleConditionEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    val childId: Long,
+    val principleRuleId: Long,
     val targetPackageName: String,
-    val ruleType: String,
+    val conditionType: String,
     val thresholdMs: Long? = null,
     val thresholdLaunchCount: Int? = null,
     val windowStartMinuteOfDay: Int? = null,
     val windowEndMinuteOfDay: Int? = null,
-    val actionType: String = GuardrailActionType.NOTIFY.storageValue,
+    val actionType: String = DetectableRuleActionType.NOTIFY.storageValue,
     val cooldownMinutes: Int = 30,
     val isEnabled: Boolean = true,
     val createdAtEpochMs: Long,
     val updatedAtEpochMs: Long,
 )
 
-@Entity(tableName = "guardrail_runtime")
-data class GuardrailRuntimeEntity(
-    @PrimaryKey val ruleId: Long,
-    val currentStatus: String = GuardrailStatus.SAFE.storageValue,
+@Entity(tableName = "detectable_rule_runtime")
+data class DetectableRuleRuntimeEntity(
+    @PrimaryKey val conditionId: Long,
+    val currentStatus: String = DetectableRuleStatus.SAFE.storageValue,
     val currentDateKey: String = "",
     val currentObservedMs: Long = 0L,
     val currentObservedLaunchCount: Int = 0,
@@ -236,18 +236,18 @@ data class GuardrailRuntimeEntity(
 )
 
 @Entity(
-    tableName = "guardrail_events",
+    tableName = "detectable_rule_events",
     indices = [
-        Index("childId"),
-        Index("ruleId"),
+        Index("principleRuleId"),
+        Index("conditionId"),
         Index("createdAtEpochMs"),
-        Index(value = ["ruleId", "dedupeKey"], unique = true),
+        Index(value = ["conditionId", "dedupeKey"], unique = true),
     ],
 )
-data class GuardrailEventEntity(
+data class DetectableRuleEventEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    val childId: Long,
-    val ruleId: Long,
+    val principleRuleId: Long,
+    val conditionId: Long,
     val status: String,
     val triggerSource: String,
     val packageName: String,
@@ -263,92 +263,92 @@ data class GuardrailEventEntity(
     val createdAtEpochMs: Long,
 )
 
-private val PrincipleChildKind.storageValue: String
+private val PrincipleRuleKind.storageValue: String
     get() = name.lowercase()
 
-private val GuardrailRuleType.storageValue: String
+private val DetectableRuleType.storageValue: String
     get() = name.lowercase()
 
-private val GuardrailActionType.storageValue: String
+private val DetectableRuleActionType.storageValue: String
     get() = name.lowercase()
 
-private val GuardrailStatus.storageValue: String
+private val DetectableRuleStatus.storageValue: String
     get() = name.lowercase()
 
-private val GuardrailTriggerSource.storageValue: String
+private val DetectableRuleTriggerSource.storageValue: String
     get() = name.lowercase()
 
 @Dao
-interface PrincipleChildDao {
+interface PrincipleRuleDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsert(entity: PrincipleChildEntity): Long
+    suspend fun upsert(entity: PrincipleRuleEntity): Long
 
     @Update
-    suspend fun update(entity: PrincipleChildEntity)
+    suspend fun update(entity: PrincipleRuleEntity)
 
     @Delete
-    suspend fun delete(entity: PrincipleChildEntity)
+    suspend fun delete(entity: PrincipleRuleEntity)
 
-    @Query("SELECT * FROM principle_children ORDER BY principleId, sortOrder, createdAtEpochMs")
-    fun observeAll(): Flow<List<PrincipleChildEntity>>
+    @Query("SELECT * FROM principle_rules ORDER BY principleId, sortOrder, createdAtEpochMs")
+    fun observeAll(): Flow<List<PrincipleRuleEntity>>
 
-    @Query("SELECT * FROM principle_children WHERE principleId = :principleId ORDER BY sortOrder, createdAtEpochMs")
-    fun observeByPrinciple(principleId: Long): Flow<List<PrincipleChildEntity>>
+    @Query("SELECT * FROM principle_rules WHERE principleId = :principleId ORDER BY sortOrder, createdAtEpochMs")
+    fun observeByPrinciple(principleId: Long): Flow<List<PrincipleRuleEntity>>
 
-    @Query("SELECT * FROM principle_children WHERE principleId = :principleId ORDER BY sortOrder, createdAtEpochMs")
-    suspend fun getByPrinciple(principleId: Long): List<PrincipleChildEntity>
+    @Query("SELECT * FROM principle_rules WHERE principleId = :principleId ORDER BY sortOrder, createdAtEpochMs")
+    suspend fun getByPrinciple(principleId: Long): List<PrincipleRuleEntity>
 
-    @Query("SELECT * FROM principle_children WHERE principleId = :principleId AND kind = :kind AND isActive = 1 ORDER BY sortOrder, createdAtEpochMs")
-    suspend fun getActiveByKind(principleId: Long, kind: String): List<PrincipleChildEntity>
+    @Query("SELECT * FROM principle_rules WHERE principleId = :principleId AND kind = :kind AND isActive = 1 ORDER BY sortOrder, createdAtEpochMs")
+    suspend fun getActiveByKind(principleId: Long, kind: String): List<PrincipleRuleEntity>
 
-    @Query("SELECT * FROM principle_children WHERE id = :id")
-    suspend fun getById(id: Long): PrincipleChildEntity?
+    @Query("SELECT * FROM principle_rules WHERE id = :id")
+    suspend fun getById(id: Long): PrincipleRuleEntity?
 }
 
 @Dao
-interface GuardrailRuleDao {
+interface DetectableRuleConditionDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsert(entity: GuardrailRuleEntity): Long
+    suspend fun upsert(entity: DetectableRuleConditionEntity): Long
 
     @Update
-    suspend fun update(entity: GuardrailRuleEntity)
+    suspend fun update(entity: DetectableRuleConditionEntity)
 
     @Delete
-    suspend fun delete(entity: GuardrailRuleEntity)
+    suspend fun delete(entity: DetectableRuleConditionEntity)
 
-    @Query("SELECT * FROM guardrail_rules ORDER BY childId, createdAtEpochMs")
-    fun observeAll(): Flow<List<GuardrailRuleEntity>>
+    @Query("SELECT * FROM detectable_rule_conditions ORDER BY principleRuleId, createdAtEpochMs")
+    fun observeAll(): Flow<List<DetectableRuleConditionEntity>>
 
-    @Query("SELECT * FROM guardrail_rules WHERE childId = :childId ORDER BY createdAtEpochMs")
-    fun observeByChild(childId: Long): Flow<List<GuardrailRuleEntity>>
+    @Query("SELECT * FROM detectable_rule_conditions WHERE principleRuleId = :principleRuleId ORDER BY createdAtEpochMs")
+    fun observeByRule(principleRuleId: Long): Flow<List<DetectableRuleConditionEntity>>
 
-    @Query("SELECT * FROM guardrail_rules WHERE childId = :childId ORDER BY createdAtEpochMs")
-    suspend fun getByChild(childId: Long): List<GuardrailRuleEntity>
+    @Query("SELECT * FROM detectable_rule_conditions WHERE principleRuleId = :principleRuleId ORDER BY createdAtEpochMs")
+    suspend fun getByRule(principleRuleId: Long): List<DetectableRuleConditionEntity>
 
-    @Query("SELECT * FROM guardrail_rules WHERE isEnabled = 1 ORDER BY createdAtEpochMs")
-    suspend fun getActiveRules(): List<GuardrailRuleEntity>
+    @Query("SELECT * FROM detectable_rule_conditions WHERE isEnabled = 1 ORDER BY createdAtEpochMs")
+    suspend fun getActiveConditions(): List<DetectableRuleConditionEntity>
 
-    @Query("SELECT * FROM guardrail_rules WHERE id = :id")
-    suspend fun getById(id: Long): GuardrailRuleEntity?
+    @Query("SELECT * FROM detectable_rule_conditions WHERE id = :id")
+    suspend fun getById(id: Long): DetectableRuleConditionEntity?
 }
 
 @Dao
-interface GuardrailRuntimeDao {
+interface DetectableRuleRuntimeDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsert(entity: GuardrailRuntimeEntity)
+    suspend fun upsert(entity: DetectableRuleRuntimeEntity)
 
-    @Query("SELECT * FROM guardrail_runtime ORDER BY lastEvaluatedAtEpochMs DESC")
-    fun observeAll(): Flow<List<GuardrailRuntimeEntity>>
+    @Query("SELECT * FROM detectable_rule_runtime ORDER BY lastEvaluatedAtEpochMs DESC")
+    fun observeAll(): Flow<List<DetectableRuleRuntimeEntity>>
 
-    @Query("SELECT * FROM guardrail_runtime WHERE ruleId = :ruleId LIMIT 1")
-    fun observeByRule(ruleId: Long): Flow<GuardrailRuntimeEntity?>
+    @Query("SELECT * FROM detectable_rule_runtime WHERE conditionId = :conditionId LIMIT 1")
+    fun observeByCondition(conditionId: Long): Flow<DetectableRuleRuntimeEntity?>
 
-    @Query("SELECT * FROM guardrail_runtime WHERE ruleId = :ruleId LIMIT 1")
-    suspend fun getByRule(ruleId: Long): GuardrailRuntimeEntity?
+    @Query("SELECT * FROM detectable_rule_runtime WHERE conditionId = :conditionId LIMIT 1")
+    suspend fun getByCondition(conditionId: Long): DetectableRuleRuntimeEntity?
 
     @Query(
         """
-        SELECT * FROM guardrail_runtime
+        SELECT * FROM detectable_rule_runtime
         ORDER BY
             CASE currentStatus
                 WHEN 'violated' THEN 2
@@ -360,11 +360,11 @@ interface GuardrailRuntimeDao {
         LIMIT 1
         """,
     )
-    fun observeTopUrgent(): Flow<GuardrailRuntimeEntity?>
+    fun observeTopUrgent(): Flow<DetectableRuleRuntimeEntity?>
 
     @Query(
         """
-        SELECT * FROM guardrail_runtime
+        SELECT * FROM detectable_rule_runtime
         ORDER BY
             CASE currentStatus
                 WHEN 'violated' THEN 2
@@ -376,29 +376,59 @@ interface GuardrailRuntimeDao {
         LIMIT 1
         """,
     )
-    suspend fun getTopUrgent(): GuardrailRuntimeEntity?
+    suspend fun getTopUrgent(): DetectableRuleRuntimeEntity?
 }
 
 @Dao
-interface GuardrailEventDao {
+interface DetectableRuleEventDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun insert(entity: GuardrailEventEntity): Long
+    suspend fun insert(entity: DetectableRuleEventEntity): Long
 
-    @Query("SELECT * FROM guardrail_events WHERE dateKey = :dateKey ORDER BY createdAtEpochMs DESC")
-    suspend fun getByDate(dateKey: String): List<GuardrailEventEntity>
+    @Query("SELECT * FROM detectable_rule_events WHERE dateKey = :dateKey ORDER BY createdAtEpochMs DESC")
+    suspend fun getByDate(dateKey: String): List<DetectableRuleEventEntity>
 
     @Query(
         """
-        SELECT * FROM guardrail_events
+        SELECT * FROM detectable_rule_events
         WHERE createdAtEpochMs BETWEEN :startEpochMs AND :endEpochMs
         ORDER BY createdAtEpochMs DESC
         """,
     )
-    suspend fun getRange(startEpochMs: Long, endEpochMs: Long): List<GuardrailEventEntity>
+    suspend fun getRange(startEpochMs: Long, endEpochMs: Long): List<DetectableRuleEventEntity>
 
-    @Query("SELECT * FROM guardrail_events WHERE ruleId = :ruleId ORDER BY createdAtEpochMs DESC LIMIT 1")
-    suspend fun latestByRule(ruleId: Long): GuardrailEventEntity?
+    @Query("SELECT * FROM detectable_rule_events WHERE conditionId = :conditionId ORDER BY createdAtEpochMs DESC LIMIT 1")
+    suspend fun latestByCondition(conditionId: Long): DetectableRuleEventEntity?
 }
+
+// Legacy names kept temporarily so mid-refactor code continues to compile.
+typealias PrincipleChildKind = PrincipleRuleKind
+typealias GuardrailRuleType = DetectableRuleType
+typealias GuardrailActionType = DetectableRuleActionType
+typealias GuardrailStatus = DetectableRuleStatus
+typealias GuardrailTriggerSource = DetectableRuleTriggerSource
+typealias PrincipleChildEntity = PrincipleRuleEntity
+typealias GuardrailRuleEntity = DetectableRuleConditionEntity
+typealias GuardrailRuntimeEntity = DetectableRuleRuntimeEntity
+typealias GuardrailEventEntity = DetectableRuleEventEntity
+typealias PrincipleChildDao = PrincipleRuleDao
+typealias GuardrailRuleDao = DetectableRuleConditionDao
+typealias GuardrailRuntimeDao = DetectableRuleRuntimeDao
+typealias GuardrailEventDao = DetectableRuleEventDao
+
+val DetectableRuleConditionEntity.childId: Long
+    get() = principleRuleId
+
+val DetectableRuleConditionEntity.ruleType: String
+    get() = conditionType
+
+val DetectableRuleRuntimeEntity.ruleId: Long
+    get() = conditionId
+
+val DetectableRuleEventEntity.childId: Long
+    get() = principleRuleId
+
+val DetectableRuleEventEntity.ruleId: Long
+    get() = conditionId
 
 @Database(
     entities = [
@@ -406,12 +436,12 @@ interface GuardrailEventDao {
         SyncLogEntity::class,
         JournalEntryEntity::class,
         PrincipleEntity::class,
-        PrincipleChildEntity::class,
-        GuardrailRuleEntity::class,
-        GuardrailRuntimeEntity::class,
-        GuardrailEventEntity::class,
+        PrincipleRuleEntity::class,
+        DetectableRuleConditionEntity::class,
+        DetectableRuleRuntimeEntity::class,
+        DetectableRuleEventEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = false,
 )
 abstract class HubDatabase : RoomDatabase() {
@@ -419,10 +449,10 @@ abstract class HubDatabase : RoomDatabase() {
     abstract fun syncLogDao(): SyncLogDao
     abstract fun journalDao(): JournalDao
     abstract fun principleDao(): PrincipleDao
-    abstract fun principleChildDao(): PrincipleChildDao
-    abstract fun guardrailRuleDao(): GuardrailRuleDao
-    abstract fun guardrailRuntimeDao(): GuardrailRuntimeDao
-    abstract fun guardrailEventDao(): GuardrailEventDao
+    abstract fun principleRuleDao(): PrincipleRuleDao
+    abstract fun detectableRuleConditionDao(): DetectableRuleConditionDao
+    abstract fun detectableRuleRuntimeDao(): DetectableRuleRuntimeDao
+    abstract fun detectableRuleEventDao(): DetectableRuleEventDao
 }
 
 class SnapshotStore(
@@ -578,38 +608,38 @@ class PrincipleStore(private val dao: PrincipleDao) {
     suspend fun getByCategory(category: String): List<PrincipleEntity> = dao.getByCategory(category)
 }
 
-class PrincipleChildStore(private val dao: PrincipleChildDao) {
+class PrincipleRuleStore(private val dao: PrincipleRuleDao) {
 
-    fun observeAll(): Flow<List<PrincipleChildEntity>> = dao.observeAll()
+    fun observeAll(): Flow<List<PrincipleRuleEntity>> = dao.observeAll()
 
-    fun observeByPrinciple(principleId: Long): Flow<List<PrincipleChildEntity>> = dao.observeByPrinciple(principleId)
+    fun observeByPrinciple(principleId: Long): Flow<List<PrincipleRuleEntity>> = dao.observeByPrinciple(principleId)
 
-    suspend fun getByPrinciple(principleId: Long): List<PrincipleChildEntity> = dao.getByPrinciple(principleId)
+    suspend fun getByPrinciple(principleId: Long): List<PrincipleRuleEntity> = dao.getByPrinciple(principleId)
 
-    suspend fun getById(id: Long): PrincipleChildEntity? = dao.getById(id)
+    suspend fun getById(id: Long): PrincipleRuleEntity? = dao.getById(id)
 
-    suspend fun getActiveExperiments(principleId: Long): List<PrincipleChildEntity> =
-        dao.getActiveByKind(principleId, PrincipleChildKind.EXPERIMENT.storageValue)
+    suspend fun getActiveExperiments(principleId: Long): List<PrincipleRuleEntity> =
+        dao.getActiveByKind(principleId, PrincipleRuleKind.EXPERIMENT.storageValue)
 
-    suspend fun getActiveGuardrails(principleId: Long): List<PrincipleChildEntity> =
-        dao.getActiveByKind(principleId, PrincipleChildKind.GUARDRAIL.storageValue)
+    suspend fun getActiveGuardrails(principleId: Long): List<PrincipleRuleEntity> =
+        dao.getActiveByKind(principleId, PrincipleRuleKind.GUARDRAIL.storageValue)
 
     suspend fun addExperiment(principleId: Long, title: String, note: String = "", sortOrder: Int = 0): Long =
-        add(principleId, PrincipleChildKind.EXPERIMENT, title, note, sortOrder)
+        add(principleId, PrincipleRuleKind.EXPERIMENT, title, note, sortOrder)
 
     suspend fun addGuardrail(principleId: Long, title: String, note: String = "", sortOrder: Int = 0): Long =
-        add(principleId, PrincipleChildKind.GUARDRAIL, title, note, sortOrder)
+        add(principleId, PrincipleRuleKind.GUARDRAIL, title, note, sortOrder)
 
     private suspend fun add(
         principleId: Long,
-        kind: PrincipleChildKind,
+        kind: PrincipleRuleKind,
         title: String,
         note: String,
         sortOrder: Int,
     ): Long {
         val now = System.currentTimeMillis()
         return dao.upsert(
-            PrincipleChildEntity(
+            PrincipleRuleEntity(
                 principleId = principleId,
                 kind = kind.storageValue,
                 title = title,
@@ -644,35 +674,41 @@ class PrincipleChildStore(private val dao: PrincipleChildDao) {
     }
 }
 
-class GuardrailRuleStore(private val dao: GuardrailRuleDao) {
+class DetectableRuleConditionStore(private val dao: DetectableRuleConditionDao) {
 
-    fun observeAll(): Flow<List<GuardrailRuleEntity>> = dao.observeAll()
+    fun observeAll(): Flow<List<DetectableRuleConditionEntity>> = dao.observeAll()
 
-    fun observeByChild(childId: Long): Flow<List<GuardrailRuleEntity>> = dao.observeByChild(childId)
+    fun observeByRule(principleRuleId: Long): Flow<List<DetectableRuleConditionEntity>> = dao.observeByRule(principleRuleId)
 
-    suspend fun getByChild(childId: Long): List<GuardrailRuleEntity> = dao.getByChild(childId)
+    fun observeByChild(childId: Long): Flow<List<DetectableRuleConditionEntity>> = observeByRule(childId)
 
-    suspend fun getActiveRules(): List<GuardrailRuleEntity> = dao.getActiveRules()
+    suspend fun getByRule(principleRuleId: Long): List<DetectableRuleConditionEntity> = dao.getByRule(principleRuleId)
 
-    suspend fun getById(id: Long): GuardrailRuleEntity? = dao.getById(id)
+    suspend fun getByChild(childId: Long): List<DetectableRuleConditionEntity> = getByRule(childId)
+
+    suspend fun getActiveConditions(): List<DetectableRuleConditionEntity> = dao.getActiveConditions()
+
+    suspend fun getActiveRules(): List<DetectableRuleConditionEntity> = getActiveConditions()
+
+    suspend fun getById(id: Long): DetectableRuleConditionEntity? = dao.getById(id)
 
     suspend fun add(
-        childId: Long,
+        principleRuleId: Long,
         targetPackageName: String,
-        ruleType: GuardrailRuleType,
+        ruleType: DetectableRuleType,
         thresholdMs: Long? = null,
         thresholdLaunchCount: Int? = null,
         windowStartMinuteOfDay: Int? = null,
         windowEndMinuteOfDay: Int? = null,
-        actionType: GuardrailActionType = GuardrailActionType.NOTIFY,
+        actionType: DetectableRuleActionType = DetectableRuleActionType.NOTIFY,
         cooldownMinutes: Int = 30,
     ): Long {
         val now = System.currentTimeMillis()
         return dao.upsert(
-            GuardrailRuleEntity(
-                childId = childId,
+            DetectableRuleConditionEntity(
+                principleRuleId = principleRuleId,
                 targetPackageName = targetPackageName,
-                ruleType = ruleType.storageValue,
+                conditionType = ruleType.storageValue,
                 thresholdMs = thresholdMs,
                 thresholdLaunchCount = thresholdLaunchCount,
                 windowStartMinuteOfDay = windowStartMinuteOfDay,
@@ -688,7 +724,7 @@ class GuardrailRuleStore(private val dao: GuardrailRuleDao) {
     suspend fun update(
         id: Long,
         targetPackageName: String,
-        ruleType: GuardrailRuleType,
+        ruleType: DetectableRuleType,
         thresholdMs: Long? = null,
         thresholdLaunchCount: Int? = null,
         windowStartMinuteOfDay: Int? = null,
@@ -699,7 +735,7 @@ class GuardrailRuleStore(private val dao: GuardrailRuleDao) {
         dao.update(
             entity.copy(
                 targetPackageName = targetPackageName,
-                ruleType = ruleType.storageValue,
+                conditionType = ruleType.storageValue,
                 thresholdMs = thresholdMs,
                 thresholdLaunchCount = thresholdLaunchCount,
                 windowStartMinuteOfDay = windowStartMinuteOfDay,
@@ -721,29 +757,40 @@ class GuardrailRuleStore(private val dao: GuardrailRuleDao) {
     }
 }
 
-class GuardrailRuntimeStore(private val dao: GuardrailRuntimeDao) {
+class DetectableRuleRuntimeStore(private val dao: DetectableRuleRuntimeDao) {
 
-    fun observeAll(): Flow<List<GuardrailRuntimeEntity>> = dao.observeAll()
+    fun observeAll(): Flow<List<DetectableRuleRuntimeEntity>> = dao.observeAll()
 
-    fun observeByRule(ruleId: Long): Flow<GuardrailRuntimeEntity?> = dao.observeByRule(ruleId)
+    fun observeByCondition(conditionId: Long): Flow<DetectableRuleRuntimeEntity?> = dao.observeByCondition(conditionId)
 
-    fun observeTopUrgent(): Flow<GuardrailRuntimeEntity?> = dao.observeTopUrgent()
+    fun observeByRule(ruleId: Long): Flow<DetectableRuleRuntimeEntity?> = observeByCondition(ruleId)
 
-    suspend fun getByRule(ruleId: Long): GuardrailRuntimeEntity? = dao.getByRule(ruleId)
+    fun observeTopUrgent(): Flow<DetectableRuleRuntimeEntity?> = dao.observeTopUrgent()
 
-    suspend fun getTopUrgent(): GuardrailRuntimeEntity? = dao.getTopUrgent()
+    suspend fun getByCondition(conditionId: Long): DetectableRuleRuntimeEntity? = dao.getByCondition(conditionId)
 
-    suspend fun upsert(entity: GuardrailRuntimeEntity) = dao.upsert(entity)
+    suspend fun getByRule(ruleId: Long): DetectableRuleRuntimeEntity? = getByCondition(ruleId)
+
+    suspend fun getTopUrgent(): DetectableRuleRuntimeEntity? = dao.getTopUrgent()
+
+    suspend fun upsert(entity: DetectableRuleRuntimeEntity) = dao.upsert(entity)
 }
 
-class GuardrailEventStore(private val dao: GuardrailEventDao) {
+class DetectableRuleEventStore(private val dao: DetectableRuleEventDao) {
 
-    suspend fun insertIfNew(entity: GuardrailEventEntity): Boolean = dao.insert(entity) != -1L
+    suspend fun insertIfNew(entity: DetectableRuleEventEntity): Boolean = dao.insert(entity) != -1L
 
-    suspend fun getByDate(dateKey: String): List<GuardrailEventEntity> = dao.getByDate(dateKey)
+    suspend fun getByDate(dateKey: String): List<DetectableRuleEventEntity> = dao.getByDate(dateKey)
 
-    suspend fun getRange(startEpochMs: Long, endEpochMs: Long): List<GuardrailEventEntity> =
+    suspend fun getRange(startEpochMs: Long, endEpochMs: Long): List<DetectableRuleEventEntity> =
         dao.getRange(startEpochMs, endEpochMs)
 
-    suspend fun latestByRule(ruleId: Long): GuardrailEventEntity? = dao.latestByRule(ruleId)
+    suspend fun latestByCondition(conditionId: Long): DetectableRuleEventEntity? = dao.latestByCondition(conditionId)
+
+    suspend fun latestByRule(ruleId: Long): DetectableRuleEventEntity? = latestByCondition(ruleId)
 }
+
+typealias PrincipleChildStore = PrincipleRuleStore
+typealias GuardrailRuleStore = DetectableRuleConditionStore
+typealias GuardrailRuntimeStore = DetectableRuleRuntimeStore
+typealias GuardrailEventStore = DetectableRuleEventStore

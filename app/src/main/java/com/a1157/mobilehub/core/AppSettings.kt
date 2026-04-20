@@ -101,6 +101,7 @@ data class AppSettings(
     val readwisePageSize: Int = 20,
     val maimemoTodayLimit: Int = 50,
     val usageStatsTopPackages: Int = 8,
+    val sleepTimelineStartHour: Int = DAY_BOUNDARY_HOUR,
     val bilibiliSessdata: String = "",
 ) {
     fun canRunAiSummary(): Boolean {

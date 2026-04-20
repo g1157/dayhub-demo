@@ -37,6 +37,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.a1157.mobilehub.core.AppSettings
+import com.a1157.mobilehub.core.DAY_BOUNDARY_HOUR
 import com.a1157.mobilehub.core.Defaults
 import java.time.Instant
 import java.time.ZoneId
@@ -373,6 +374,7 @@ internal data class SettingsForm(
     val readwisePageSize: String,
     val maimemoTodayLimit: String,
     val usageStatsTopPackages: String,
+    val sleepTimelineStartHour: String,
     val bilibiliSessdata: String,
 ) {
     fun toSettings(): AppSettings {
@@ -414,6 +416,9 @@ internal data class SettingsForm(
             readwisePageSize = readwisePageSize.toIntOrNull() ?: 20,
             maimemoTodayLimit = maimemoTodayLimit.toIntOrNull() ?: 50,
             usageStatsTopPackages = usageStatsTopPackages.toIntOrNull() ?: 8,
+            sleepTimelineStartHour = sleepTimelineStartHour.toIntOrNull()
+                ?.takeIf { it in 0..23 }
+                ?: DAY_BOUNDARY_HOUR,
             bilibiliSessdata = bilibiliSessdata.trim(),
         )
     }
@@ -458,6 +463,7 @@ internal data class SettingsForm(
                 readwisePageSize = settings.readwisePageSize.toString(),
                 maimemoTodayLimit = settings.maimemoTodayLimit.toString(),
                 usageStatsTopPackages = settings.usageStatsTopPackages.toString(),
+                sleepTimelineStartHour = settings.sleepTimelineStartHour.toString(),
                 bilibiliSessdata = settings.bilibiliSessdata,
             )
         }

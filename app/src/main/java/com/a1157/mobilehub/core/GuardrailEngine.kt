@@ -247,10 +247,10 @@ class GuardrailNotifier(
 class GuardrailEngine(
     private val usageStatsRepository: UsageStatsRepository,
     private val principleStore: PrincipleStore,
-    private val principleChildStore: PrincipleChildStore,
-    private val guardrailRuleStore: GuardrailRuleStore,
-    private val guardrailRuntimeStore: GuardrailRuntimeStore,
-    private val guardrailEventStore: GuardrailEventStore,
+    private val principleRuleStore: PrincipleRuleStore,
+    private val detectableRuleConditionStore: DetectableRuleConditionStore,
+    private val detectableRuleRuntimeStore: DetectableRuleRuntimeStore,
+    private val detectableRuleEventStore: DetectableRuleEventStore,
     private val notifier: GuardrailNotifier,
     private val onStateChanged: suspend () -> Unit = {},
 ) {
@@ -261,7 +261,7 @@ class GuardrailEngine(
             return GuardrailRunSummary()
         }
 
-        val activeRules = guardrailRuleStore.getActiveRules()
+        val activeRules = detectableRuleConditionStore.getActiveConditions()
         if (activeRules.isEmpty()) {
             return GuardrailRunSummary()
         }
@@ -277,7 +277,7 @@ class GuardrailEngine(
         var skipped = 0
 
         for (rule in activeRules) {
-            val child = principleChildStore.getById(rule.childId)
+            val child = principleRuleStore.getById(rule.principleRuleId)
             if (child == null || !child.isActive || child.kind != PrincipleChildKind.GUARDRAIL.storageValue) {
                 skipped++
                 continue
@@ -304,13 +304,13 @@ class GuardrailEngine(
             }
             evaluated++
 
-            val previousRuntime = guardrailRuntimeStore.getByRule(rule.id)
+            val previousRuntime = detectableRuleRuntimeStore.getByCondition(rule.id)
             val shouldNotify = result.status == GuardrailStatus.VIOLATED &&
                 shouldNotify(previousRuntime?.lastNotifiedAtEpochMs, rule.cooldownMinutes, now)
 
-            guardrailRuntimeStore.upsert(
+            detectableRuleRuntimeStore.upsert(
                 GuardrailRuntimeEntity(
-                    ruleId = rule.id,
+                    conditionId = rule.id,
                     currentStatus = result.status.storageValue,
                     currentDateKey = logicalDate.toString(),
                     currentObservedMs = result.observedMs,
@@ -324,10 +324,10 @@ class GuardrailEngine(
 
             if (result.status == GuardrailStatus.VIOLATED) {
                 violated++
-                guardrailEventStore.insertIfNew(
+                detectableRuleEventStore.insertIfNew(
                     GuardrailEventEntity(
-                        childId = child.id,
-                        ruleId = rule.id,
+                        principleRuleId = child.id,
+                        conditionId = rule.id,
                         status = result.status.storageValue,
                         triggerSource = triggerSource.storageValue,
                         packageName = rule.targetPackageName,

@@ -31,6 +31,8 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.a1157.mobilehub.core.DAY_BOUNDARY_HOUR
+import com.a1157.mobilehub.core.AppZoneId
 import com.a1157.mobilehub.core.AppUsageEntry
 import com.a1157.mobilehub.core.HourlyAppUsageEntry
 import com.a1157.mobilehub.core.ScreenEvent
@@ -412,9 +414,35 @@ private val ALARM_PACKAGE_PATTERNS = listOf(
     "com.huawei.deskclock",
 )
 
+private const val SLEEP_START_PADDING_HOURS = 1L
+private const val WAKE_SEARCH_PADDING_HOURS = 2L
+private const val MINIMUM_CORE_SLEEP_MS = 3 * 60L * 60_000L
+
 private fun isAlarmApp(packageName: String): Boolean {
     val lower = packageName.lowercase()
     return ALARM_PACKAGE_PATTERNS.any { lower == it }
+}
+
+private fun nighttimeOverlapHours(startHour: Int, length: Int): Int {
+    var overlap = 0
+    for (offset in 0 until length.coerceAtMost(24)) {
+        val hour = (startHour + offset) % 24
+        if (hour >= 21 || hour <= 8) {
+            overlap++
+        }
+    }
+    return overlap
+}
+
+private fun normalizedHour(hour: Int): Int = ((hour % 24) + 24) % 24
+
+internal fun sleepTimelineFraction(hour: Int, startHour: Int): Float {
+    return ((normalizedHour(hour) - normalizedHour(startHour) + 24) % 24) / 24f
+}
+
+internal fun sleepTimelineTicks(startHour: Int): List<Int> {
+    val safeStartHour = normalizedHour(startHour)
+    return List(5) { index -> (safeStartHour + index * 6) % 24 }
 }
 
 internal fun inferSleep(
@@ -444,15 +472,24 @@ private fun inferSleepHourly(
 
     var bestStart = -1
     var bestLen = 0
+    var bestNightOverlap = -1
     var runStart = -1
     var runLen = 0
     for (i in 0 until 48) {
         if (quiet[i % 24]) {
             if (runLen == 0) runStart = i
             runLen++
-            if (runLen > bestLen && runLen <= 24) {
-                bestLen = runLen
-                bestStart = runStart
+            if (runLen <= 24) {
+                val candidateStart = runStart % 24
+                val candidateNightOverlap = nighttimeOverlapHours(candidateStart, runLen)
+                if (
+                    candidateNightOverlap > bestNightOverlap ||
+                    (candidateNightOverlap == bestNightOverlap && runLen > bestLen)
+                ) {
+                    bestLen = runLen
+                    bestStart = runStart
+                    bestNightOverlap = candidateNightOverlap
+                }
             }
         } else {
             runLen = 0
@@ -489,27 +526,33 @@ private fun refineSleepWithEvents(
     val activePeriods = buildActivePeriods(events)
     if (activePeriods.isEmpty()) return hourly
 
-    val zone = java.time.ZoneId.of("Asia/Shanghai")
+    val zone = AppZoneId
     val now = java.time.ZonedDateTime.now(zone)
     val anchorDate = now.toLocalDate()
     val startDateTime = resolveSleepDateTime(anchorDate, hourly.sleepStartHour, hourly.sleepEndHour, isEnd = false)
     val endDateTime = resolveSleepDateTime(anchorDate, hourly.sleepStartHour, hourly.sleepEndHour, isEnd = true)
 
-    val sleepWindowStart = startDateTime.minusHours(1).toInstant().toEpochMilli()
-    val sleepWindowEnd = startDateTime.plusHours(1).toInstant().toEpochMilli()
-    val wakeWindowStart = endDateTime.minusHours(1).toInstant().toEpochMilli()
-    val wakeWindowEnd = endDateTime.plusHours(1).toInstant().toEpochMilli()
+    val coarseSleepStart = startDateTime.toInstant().toEpochMilli()
+    val coarseSleepEnd = endDateTime.toInstant().toEpochMilli()
+    val sleepSearchStart = startDateTime.minusHours(SLEEP_START_PADDING_HOURS).toInstant().toEpochMilli()
+    val latestSleepStartCandidate = coarseSleepEnd - MINIMUM_CORE_SLEEP_MS
 
     val significantPeriods = activePeriods.filter { it.durationMs > toleranceMs }
     val lastSignificantActivity = significantPeriods
-        .filter { it.endMs in sleepWindowStart..sleepWindowEnd }
+        .filter { it.endMs in sleepSearchStart..latestSleepStartCandidate }
         .maxByOrNull { it.endMs }
-    val firstSignificantActivity = significantPeriods
-        .filter { it.startMs in wakeWindowStart..wakeWindowEnd }
-        .minByOrNull { it.startMs }
 
-    val exactSleepStart = lastSignificantActivity?.endMs ?: startDateTime.toInstant().toEpochMilli()
-    val exactSleepEnd = firstSignificantActivity?.startMs ?: endDateTime.toInstant().toEpochMilli()
+    val exactSleepStart = lastSignificantActivity?.endMs ?: coarseSleepStart
+    val wakeSearchStart = maxOf(
+        endDateTime.minusHours(WAKE_SEARCH_PADDING_HOURS).toInstant().toEpochMilli(),
+        exactSleepStart + MINIMUM_CORE_SLEEP_MS,
+    )
+    val wakeSearchEnd = endDateTime.plusHours(WAKE_SEARCH_PADDING_HOURS).toInstant().toEpochMilli()
+    val firstSignificantActivity = significantPeriods
+        .filter { it.startMs in wakeSearchStart..wakeSearchEnd }
+        .minByOrNull { it.startMs }
+    val exactSleepEnd = firstSignificantActivity?.startMs ?: coarseSleepEnd
+    if (exactSleepEnd <= exactSleepStart) return hourly
 
     val sleepTime = java.time.Instant.ofEpochMilli(exactSleepStart).atZone(zone).toLocalTime()
     val wakeTime = java.time.Instant.ofEpochMilli(exactSleepEnd).atZone(zone).toLocalTime()
@@ -569,7 +612,7 @@ private fun resolveSleepDateTime(
     endHour: Int,
     isEnd: Boolean,
 ): java.time.ZonedDateTime {
-    val zone = java.time.ZoneId.of("Asia/Shanghai")
+    val zone = AppZoneId
     val wrapsMidnight = startHour > endHour || (startHour == endHour && isEnd)
     val date = when {
         !isEnd && startHour >= 12 -> anchorDate.minusDays(1)
@@ -588,6 +631,7 @@ private fun resolveSleepDateTime(
 @Composable
 internal fun SleepCard(
     sleep: SleepInference,
+    displayStartHour: Int = DAY_BOUNDARY_HOUR,
     modifier: Modifier = Modifier,
 ) {
     val sleepColor = Color(0xFF3D5A80)
@@ -626,7 +670,7 @@ internal fun SleepCard(
             )
         }
 
-        // 24h horizontal bar (noon → noon) with sleep block
+        // 24h horizontal bar aligned to logical-day start (default 04:00 → 04:00).
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
@@ -641,10 +685,8 @@ internal fun SleepCard(
                 cornerRadius = CornerRadius(h / 2, h / 2),
             )
 
-            fun hourFrac(hour: Int): Float = ((hour - 12 + 24) % 24) / 24f
-
-            val s = hourFrac(sleep.sleepStartHour)
-            val e = hourFrac(sleep.sleepEndHour)
+            val s = sleepTimelineFraction(sleep.sleepStartHour, displayStartHour)
+            val e = sleepTimelineFraction(sleep.sleepEndHour, displayStartHour)
 
             if (s < e) {
                 drawRoundRect(sleepColor, Offset(s * w, 0f), Size((e - s) * w, h), CornerRadius(h / 2, h / 2))
@@ -657,18 +699,20 @@ internal fun SleepCard(
             drawCircle(afterColor, h / 2.5f, Offset(e * w, h / 2))
         }
 
-        // Noon-to-noon hour labels
+        // 6-hour tick labels aligned to the configured display start hour.
         Row(modifier = Modifier.fillMaxWidth()) {
             val lc = MaterialTheme.colorScheme.onSurfaceVariant
-            Text("12", style = MaterialTheme.typography.labelSmall, color = lc, modifier = Modifier.weight(1f))
-            Box(modifier = Modifier.weight(5f))
-            Text("18", style = MaterialTheme.typography.labelSmall, color = lc, modifier = Modifier.weight(1f))
-            Box(modifier = Modifier.weight(5f))
-            Text("0", style = MaterialTheme.typography.labelSmall, color = lc, modifier = Modifier.weight(1f))
-            Box(modifier = Modifier.weight(5f))
-            Text("6", style = MaterialTheme.typography.labelSmall, color = lc, modifier = Modifier.weight(1f))
-            Box(modifier = Modifier.weight(5f))
-            Text("12", style = MaterialTheme.typography.labelSmall, color = lc, modifier = Modifier.weight(1f))
+            sleepTimelineTicks(displayStartHour).forEachIndexed { index, hour ->
+                Text(
+                    "%d".format(hour),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = lc,
+                    modifier = Modifier.weight(1f),
+                )
+                if (index < 4) {
+                    Box(modifier = Modifier.weight(5f))
+                }
+            }
         }
 
         // Before sleep / After wake apps

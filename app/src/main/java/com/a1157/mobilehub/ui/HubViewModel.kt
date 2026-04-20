@@ -11,19 +11,19 @@ import com.a1157.mobilehub.core.AiStreamPreview
 import com.a1157.mobilehub.core.AppSettings
 import com.a1157.mobilehub.core.BilibiliSnapshot
 import com.a1157.mobilehub.core.CourseSchedule
+import com.a1157.mobilehub.core.DetectableRuleConditionEntity
+import com.a1157.mobilehub.core.DetectableRuleRuntimeEntity
+import com.a1157.mobilehub.core.DetectableRuleType
 import com.a1157.mobilehub.core.ExperimentalWhuPageCapture
 import com.a1157.mobilehub.core.ExperimentalWhuScheduleImporter
-import com.a1157.mobilehub.core.GuardrailRuleEntity
-import com.a1157.mobilehub.core.GuardrailRuleType
-import com.a1157.mobilehub.core.GuardrailRuntimeEntity
 import com.a1157.mobilehub.core.GuardrailTriggerSource
 import com.a1157.mobilehub.core.GithubProbeResult
 import com.a1157.mobilehub.core.HubModule
 import com.a1157.mobilehub.core.JournalEntryEntity
 import com.a1157.mobilehub.core.JournalMoodSummary
-import com.a1157.mobilehub.core.PrincipleChildEntity
-import com.a1157.mobilehub.core.PrincipleChildKind
 import com.a1157.mobilehub.core.PrincipleEntity
+import com.a1157.mobilehub.core.PrincipleRuleEntity
+import com.a1157.mobilehub.core.PrincipleRuleKind
 import com.a1157.mobilehub.core.ScreenEvent
 import com.a1157.mobilehub.core.SyncLogRecord
 import com.a1157.mobilehub.core.SyncSnapshot
@@ -46,14 +46,14 @@ data class ModuleUiStatus(
     val marksSummaryStale: Boolean = false,
 )
 
-data class GuardrailOverviewUi(
+data class DetectableRuleOverviewUi(
     val principleId: Long,
     val principleContent: String,
-    val childId: Long,
-    val childTitle: String,
-    val childNote: String,
-    val ruleId: Long,
-    val ruleType: GuardrailRuleType,
+    val principleRuleId: Long,
+    val principleRuleTitle: String,
+    val principleRuleNote: String,
+    val conditionId: Long,
+    val conditionType: DetectableRuleType,
     val packageName: String,
     val status: String,
     val message: String,
@@ -84,10 +84,10 @@ data class HubUiState(
     val journalCount: Int = 0,
     // Principles
     val principles: List<PrincipleEntity> = emptyList(),
-    val principleChildren: List<PrincipleChildEntity> = emptyList(),
-    val guardrailRules: List<GuardrailRuleEntity> = emptyList(),
-    val guardrailRuntimes: List<GuardrailRuntimeEntity> = emptyList(),
-    val topGuardrail: GuardrailOverviewUi? = null,
+    val principleRules: List<PrincipleRuleEntity> = emptyList(),
+    val detectableRuleConditions: List<DetectableRuleConditionEntity> = emptyList(),
+    val detectableRuleRuntimes: List<DetectableRuleRuntimeEntity> = emptyList(),
+    val topDetectableRule: DetectableRuleOverviewUi? = null,
     val courseSchedule: CourseSchedule = CourseSchedule(),
     // Bilibili
     val bilibiliSnapshot: BilibiliSnapshot? = null,
@@ -133,9 +133,9 @@ class HubViewModel(application: Application) : AndroidViewModel(application) {
         val monthMoods: List<JournalMoodSummary> = emptyList(),
         val journalCount: Int = 0,
         val principles: List<PrincipleEntity> = emptyList(),
-        val principleChildren: List<PrincipleChildEntity> = emptyList(),
-        val guardrailRules: List<GuardrailRuleEntity> = emptyList(),
-        val guardrailRuntimes: List<GuardrailRuntimeEntity> = emptyList(),
+        val principleRules: List<PrincipleRuleEntity> = emptyList(),
+        val detectableRuleConditions: List<DetectableRuleConditionEntity> = emptyList(),
+        val detectableRuleRuntimes: List<DetectableRuleRuntimeEntity> = emptyList(),
     )
 
     // Query a full year of mood data so calendar can browse any month
@@ -208,9 +208,9 @@ class HubViewModel(application: Application) : AndroidViewModel(application) {
             monthMoods = extra[1] as List<JournalMoodSummary>,
             journalCount = extra[2] as Int,
             principles = extra[3] as List<PrincipleEntity>,
-            principleChildren = guardrail[0] as List<PrincipleChildEntity>,
-            guardrailRules = guardrail[1] as List<GuardrailRuleEntity>,
-            guardrailRuntimes = guardrail[2] as List<GuardrailRuntimeEntity>,
+            principleRules = guardrail[0] as List<PrincipleRuleEntity>,
+            detectableRuleConditions = guardrail[1] as List<DetectableRuleConditionEntity>,
+            detectableRuleRuntimes = guardrail[2] as List<DetectableRuleRuntimeEntity>,
         )
     }
 
@@ -231,11 +231,11 @@ class HubViewModel(application: Application) : AndroidViewModel(application) {
         val test = combined[2] as TestUiState
         val bilibili = combined[3] as BilibiliSnapshot?
         val courseSchedule = combined[4] as CourseSchedule
-        val topGuardrail = buildTopGuardrailOverview(
+        val topDetectableRule = buildTopDetectableRuleOverview(
             principles = data.principles,
-            children = data.principleChildren,
-            rules = data.guardrailRules,
-            runtimes = data.guardrailRuntimes,
+            rules = data.principleRules,
+            conditions = data.detectableRuleConditions,
+            runtimes = data.detectableRuleRuntimes,
         )
         HubUiState(
             settings = data.settings,
@@ -257,10 +257,10 @@ class HubViewModel(application: Application) : AndroidViewModel(application) {
             monthMoods = data.monthMoods,
             journalCount = data.journalCount,
             principles = data.principles,
-            principleChildren = data.principleChildren,
-            guardrailRules = data.guardrailRules,
-            guardrailRuntimes = data.guardrailRuntimes,
-            topGuardrail = topGuardrail,
+            principleRules = data.principleRules,
+            detectableRuleConditions = data.detectableRuleConditions,
+            detectableRuleRuntimes = data.detectableRuleRuntimes,
+            topDetectableRule = topDetectableRule,
             courseSchedule = courseSchedule,
             bilibiliSnapshot = bilibili,
         )
@@ -596,38 +596,38 @@ class HubViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun addPrincipleChild(principleId: Long, kind: PrincipleChildKind, title: String, note: String) {
+    fun addPrincipleRule(principleId: Long, kind: PrincipleRuleKind, title: String, note: String) {
         viewModelScope.launch {
             when (kind) {
-                PrincipleChildKind.EXPERIMENT -> container.principleChildStore.addExperiment(principleId, title, note)
-                PrincipleChildKind.GUARDRAIL -> container.principleChildStore.addGuardrail(principleId, title, note)
+                PrincipleRuleKind.EXPERIMENT -> container.principleChildStore.addExperiment(principleId, title, note)
+                PrincipleRuleKind.GUARDRAIL -> container.principleChildStore.addGuardrail(principleId, title, note)
             }
         }
     }
 
-    fun updatePrincipleChild(id: Long, title: String, note: String) {
+    fun updatePrincipleRule(id: Long, title: String, note: String) {
         viewModelScope.launch {
             val sortOrder = container.principleChildStore.getById(id)?.sortOrder ?: 0
             container.principleChildStore.update(id, title, note, sortOrder)
         }
     }
 
-    fun deletePrincipleChild(id: Long) {
+    fun deletePrincipleRule(id: Long) {
         viewModelScope.launch {
             container.principleChildStore.delete(id)
         }
     }
 
-    fun togglePrincipleChild(id: Long) {
+    fun togglePrincipleRule(id: Long) {
         viewModelScope.launch {
             container.principleChildStore.toggleActive(id)
         }
     }
 
-    fun addGuardrailRule(
-        childId: Long,
+    fun addDetectableRuleCondition(
+        principleRuleId: Long,
         targetPackageName: String,
-        ruleType: GuardrailRuleType,
+        ruleType: DetectableRuleType,
         thresholdMs: Long? = null,
         thresholdLaunchCount: Int? = null,
         windowStartMinuteOfDay: Int? = null,
@@ -635,8 +635,8 @@ class HubViewModel(application: Application) : AndroidViewModel(application) {
         cooldownMinutes: Int = 30,
     ) {
         viewModelScope.launch {
-            container.guardrailRuleStore.add(
-                childId = childId,
+            container.detectableRuleConditionStore.add(
+                principleRuleId = principleRuleId,
                 targetPackageName = targetPackageName,
                 ruleType = ruleType,
                 thresholdMs = thresholdMs,
@@ -648,10 +648,10 @@ class HubViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun updateGuardrailRule(
+    fun updateDetectableRuleCondition(
         id: Long,
         targetPackageName: String,
-        ruleType: GuardrailRuleType,
+        ruleType: DetectableRuleType,
         thresholdMs: Long? = null,
         thresholdLaunchCount: Int? = null,
         windowStartMinuteOfDay: Int? = null,
@@ -659,7 +659,7 @@ class HubViewModel(application: Application) : AndroidViewModel(application) {
         cooldownMinutes: Int = 30,
     ) {
         viewModelScope.launch {
-            container.guardrailRuleStore.update(
+            container.detectableRuleConditionStore.update(
                 id = id,
                 targetPackageName = targetPackageName,
                 ruleType = ruleType,
@@ -672,25 +672,25 @@ class HubViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun deleteGuardrailRule(id: Long) {
+    fun deleteDetectableRuleCondition(id: Long) {
         viewModelScope.launch {
-            container.guardrailRuleStore.delete(id)
+            container.detectableRuleConditionStore.delete(id)
         }
     }
 
-    fun toggleGuardrailRule(id: Long, enabled: Boolean) {
+    fun toggleDetectableRuleCondition(id: Long, enabled: Boolean) {
         viewModelScope.launch {
-            container.guardrailRuleStore.setEnabled(id, enabled)
+            container.detectableRuleConditionStore.setEnabled(id, enabled)
         }
     }
 
-    fun runGuardrailCheckNow() {
+    fun runDetectableRuleCheckNow() {
         viewModelScope.launch {
             val result = container.guardrailEngine.runOnce(GuardrailTriggerSource.MANUAL_SYNC)
             val message = when {
-                result.evaluatedRules == 0 -> "没有可评估的 Guardrail"
-                result.violatedRules > 0 -> "Guardrail 检查完成：${result.violatedRules} 条触发，${result.notifiedRules} 条已通知"
-                else -> "Guardrail 检查完成：${result.evaluatedRules} 条已评估，未发现违规"
+                result.evaluatedRules == 0 -> "没有可评估的可检测规则"
+                result.violatedRules > 0 -> "规则检查完成：${result.violatedRules} 条触发，${result.notifiedRules} 条已通知"
+                else -> "规则检查完成：${result.evaluatedRules} 条已评估，未发现违规"
             }
             syncState.update { it.copy(statusMessage = message) }
         }
@@ -797,31 +797,31 @@ class HubViewModel(application: Application) : AndroidViewModel(application) {
     }
 }
 
-private fun buildTopGuardrailOverview(
+private fun buildTopDetectableRuleOverview(
     principles: List<PrincipleEntity>,
-    children: List<PrincipleChildEntity>,
-    rules: List<GuardrailRuleEntity>,
-    runtimes: List<GuardrailRuntimeEntity>,
-): GuardrailOverviewUi? {
+    rules: List<PrincipleRuleEntity>,
+    conditions: List<DetectableRuleConditionEntity>,
+    runtimes: List<DetectableRuleRuntimeEntity>,
+): DetectableRuleOverviewUi? {
     val topRuntime = runtimes.maxWithOrNull(
-        compareByDescending<GuardrailRuntimeEntity> { guardrailStatusRank(it.currentStatus) }
+        compareByDescending<DetectableRuleRuntimeEntity> { guardrailStatusRank(it.currentStatus) }
             .thenByDescending { it.lastTriggeredAtEpochMs ?: 0L }
             .thenByDescending { it.lastEvaluatedAtEpochMs },
     ) ?: return null
-    val rule = rules.firstOrNull { it.id == topRuntime.ruleId } ?: return null
-    val child = children.firstOrNull { it.id == rule.childId } ?: return null
-    val principle = principles.firstOrNull { it.id == child.principleId } ?: return null
-    val ruleType = GuardrailRuleType.entries.firstOrNull { it.name.lowercase() == rule.ruleType }
-        ?: GuardrailRuleType.DAILY_LIMIT_MS
-    return GuardrailOverviewUi(
+    val condition = conditions.firstOrNull { it.id == topRuntime.conditionId } ?: return null
+    val rule = rules.firstOrNull { it.id == condition.principleRuleId } ?: return null
+    val principle = principles.firstOrNull { it.id == rule.principleId } ?: return null
+    val ruleType = DetectableRuleType.entries.firstOrNull { it.name.lowercase() == condition.conditionType }
+        ?: DetectableRuleType.DAILY_LIMIT_MS
+    return DetectableRuleOverviewUi(
         principleId = principle.id,
         principleContent = principle.content,
-        childId = child.id,
-        childTitle = child.title,
-        childNote = child.note,
-        ruleId = rule.id,
-        ruleType = ruleType,
-        packageName = rule.targetPackageName,
+        principleRuleId = rule.id,
+        principleRuleTitle = rule.title,
+        principleRuleNote = rule.note,
+        conditionId = condition.id,
+        conditionType = ruleType,
+        packageName = condition.targetPackageName,
         status = topRuntime.currentStatus,
         message = topRuntime.currentMessage,
         observedMs = topRuntime.currentObservedMs,

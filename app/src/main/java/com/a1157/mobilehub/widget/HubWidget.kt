@@ -29,7 +29,7 @@ import androidx.glance.unit.ColorProvider
 import com.a1157.mobilehub.HubApplication
 import com.a1157.mobilehub.MainActivity
 import com.a1157.mobilehub.core.CourseSchedule
-import com.a1157.mobilehub.core.GuardrailRuleType
+import com.a1157.mobilehub.core.DetectableRuleType
 import com.a1157.mobilehub.core.SyncSnapshot
 import com.a1157.mobilehub.core.TodayCoursesSummary
 import com.a1157.mobilehub.core.calculateAcademicWeek
@@ -37,10 +37,10 @@ import com.a1157.mobilehub.core.resolveTodayCourses
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-private data class WidgetGuardrailSummary(
+private data class WidgetDetectableRuleSummary(
     val title: String,
     val principleContent: String,
-    val ruleType: GuardrailRuleType,
+    val ruleType: DetectableRuleType,
     val packageName: String,
     val status: String,
     val message: String,
@@ -55,15 +55,15 @@ class HubWidget : GlanceAppWidget() {
         val settings = container.settingsStore.current()
         val schedule = container.courseStore.current()
         val todayCourses = resolveTodayCourses(schedule, settings.semesterStartDate)
-        val topGuardrail = container.guardrailRuntimeStore.getTopUrgent()?.let { runtime ->
-            val rule = container.guardrailRuleStore.getById(runtime.ruleId) ?: return@let null
-            val child = container.principleChildStore.getById(rule.childId) ?: return@let null
+        val topDetectableRule = container.detectableRuleRuntimeStore.getTopUrgent()?.let { runtime ->
+            val rule = container.detectableRuleConditionStore.getById(runtime.conditionId) ?: return@let null
+            val child = container.principleRuleStore.getById(rule.principleRuleId) ?: return@let null
             val principle = container.principleStore.getById(child.principleId) ?: return@let null
-            WidgetGuardrailSummary(
+            WidgetDetectableRuleSummary(
                 title = child.title,
                 principleContent = principle.content,
-                ruleType = GuardrailRuleType.entries.firstOrNull { it.name.lowercase() == rule.ruleType }
-                    ?: GuardrailRuleType.QUIET_HOURS_NO_OPEN,
+                ruleType = DetectableRuleType.entries.firstOrNull { it.name.lowercase() == rule.conditionType }
+                    ?: DetectableRuleType.QUIET_HOURS_NO_OPEN,
                 packageName = rule.targetPackageName,
                 status = runtime.currentStatus,
                 message = runtime.currentMessage,
@@ -75,7 +75,7 @@ class HubWidget : GlanceAppWidget() {
                 snapshot = snapshot,
                 schedule = schedule,
                 todayCourses = todayCourses,
-                topGuardrail = topGuardrail,
+                topDetectableRule = topDetectableRule,
             )
         }
     }
@@ -98,7 +98,7 @@ private fun HubWidgetContent(
     snapshot: SyncSnapshot?,
     schedule: CourseSchedule,
     todayCourses: TodayCoursesSummary,
-    topGuardrail: WidgetGuardrailSummary?,
+    topDetectableRule: WidgetDetectableRuleSummary?,
 ) {
     val dateLabel = snapshot?.context?.dateKey ?: "Life Hub"
     val focusScore = snapshot?.summary?.focusScore ?: 0
@@ -157,9 +157,9 @@ private fun HubWidgetContent(
         )
         Spacer(modifier = GlanceModifier.height(10.dp))
 
-        if (topGuardrail != null) {
+        if (topDetectableRule != null) {
             Text(
-                text = "最紧 Guardrail",
+                text = "最紧可检测规则",
                 style = TextStyle(
                     color = ColorProvider(Color(0xFF8DD0FF)),
                     fontWeight = FontWeight.Medium,
@@ -167,12 +167,12 @@ private fun HubWidgetContent(
             )
             Spacer(modifier = GlanceModifier.height(6.dp))
             WidgetChip(
-                text = "${widgetStatusLabel(topGuardrail.status)} · ${widgetRuleTypeLabel(topGuardrail.ruleType)}",
-                backgroundColor = widgetStatusBackground(topGuardrail.status),
+                text = "${widgetStatusLabel(topDetectableRule.status)} · ${widgetRuleTypeLabel(topDetectableRule.ruleType)}",
+                backgroundColor = widgetStatusBackground(topDetectableRule.status),
             )
             Spacer(modifier = GlanceModifier.height(6.dp))
             Text(
-                text = topGuardrail.title,
+                text = topDetectableRule.title,
                 style = TextStyle(
                     color = ColorProvider(Color.White),
                     fontWeight = FontWeight.Bold,
@@ -181,13 +181,13 @@ private fun HubWidgetContent(
             )
             Spacer(modifier = GlanceModifier.height(4.dp))
             Text(
-                text = topGuardrail.message,
+                text = topDetectableRule.message,
                 style = TextStyle(color = ColorProvider(Color(0xFFE7EAF0))),
                 maxLines = 2,
             )
             Spacer(modifier = GlanceModifier.height(4.dp))
             Text(
-                text = "${topGuardrail.packageName} · ${topGuardrail.principleContent}",
+                text = "${topDetectableRule.packageName} · ${topDetectableRule.principleContent}",
                 style = TextStyle(color = ColorProvider(Color(0xFF8E95A3))),
                 maxLines = 2,
             )
@@ -212,7 +212,7 @@ private fun HubWidgetContent(
         if (schedule.courses.isEmpty()) {
             WidgetChip("在设置页导入 .ics 课表文件")
         } else {
-            val items = todayCourses.courses.take(if (topGuardrail != null) 3 else 4).map {
+            val items = todayCourses.courses.take(if (topDetectableRule != null) 3 else 4).map {
                 buildString {
                     append("${it.startTime}-${it.endTime} ${it.title}")
                     if (it.location.isNotBlank()) append(" · ${it.location}")
@@ -247,12 +247,12 @@ private fun WidgetChip(
     }
 }
 
-private fun widgetRuleTypeLabel(ruleType: GuardrailRuleType): String {
+private fun widgetRuleTypeLabel(ruleType: DetectableRuleType): String {
     return when (ruleType) {
-        GuardrailRuleType.DAILY_LIMIT_MS -> "每日时长"
-        GuardrailRuleType.QUIET_HOURS_NO_OPEN -> "静默时段"
-        GuardrailRuleType.LAUNCH_COUNT_LIMIT -> "打开次数"
-        GuardrailRuleType.SESSION_LIMIT_MS -> "单次会话"
+        DetectableRuleType.DAILY_LIMIT_MS -> "每日时长"
+        DetectableRuleType.QUIET_HOURS_NO_OPEN -> "静默时段"
+        DetectableRuleType.LAUNCH_COUNT_LIMIT -> "打开次数"
+        DetectableRuleType.SESSION_LIMIT_MS -> "单次会话"
     }
 }
 
