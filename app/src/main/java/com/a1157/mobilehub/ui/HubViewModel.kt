@@ -274,6 +274,7 @@ class HubViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             container.settingsStore.save(settings)
             container.syncScheduler.schedule(settings)
+            container.webDavBackupScheduler.schedule(settings)
             syncState.update { it.copy(statusMessage = "配置已保存") }
         }
     }
@@ -426,6 +427,53 @@ class HubViewModel(application: Application) : AndroidViewModel(application) {
 
     fun createUsageSettingsIntent(): Intent {
         return container.usageStatsRepository.createUsageSettingsIntent()
+    }
+
+    fun testWebDavConnection(settings: AppSettings) {
+        runWebDavAction(
+            settings = settings,
+            pendingMessage = "正在测试 WebDAV 连接...",
+        ) {
+            val result = container.webDavBackupManager.testConnection(settings)
+            "WebDAV 连接成功 | HTTP ${result.httpCode} | ${result.detail}"
+        }
+    }
+
+    fun listRecentWebDavBackups(settings: AppSettings) {
+        runWebDavAction(
+            settings = settings,
+            pendingMessage = "正在读取最近备份...",
+        ) {
+            val backups = container.webDavBackupManager.listRecentBackups(settings)
+            if (backups.isEmpty()) {
+                "远端还没有 WebDAV 备份"
+            } else {
+                "最近备份: ${backups.joinToString(" / ")}"
+            }
+        }
+    }
+
+    fun backupToWebDav(settings: AppSettings) {
+        runWebDavAction(
+            settings = settings,
+            pendingMessage = "正在上传 WebDAV 备份...",
+        ) {
+            container.webDavBackupManager.backupNow(settings)
+        }
+    }
+
+    fun restoreLatestWebDavBackup(settings: AppSettings) {
+        runWebDavAction(
+            settings = settings,
+            pendingMessage = "正在从 WebDAV 恢复最近备份...",
+        ) {
+            val message = container.webDavBackupManager.restoreLatestBackup(settings)
+            val restoredSettings = container.settingsStore.current()
+            container.syncScheduler.schedule(restoredSettings)
+            container.webDavBackupScheduler.schedule(restoredSettings)
+            HubWidgetUpdater.updateAll(getApplication())
+            message
+        }
     }
 
     private suspend fun migrateGoalsFromSettings() {
@@ -782,6 +830,60 @@ class HubViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun runWebDavAction(
+        settings: AppSettings,
+        pendingMessage: String,
+        action: suspend () -> String,
+    ) {
+        if (moduleStatus(HubModule.WEBDAV).running) return
+        if (!settings.canUseWebDav()) {
+            val message = "请先填写 WebDAV Base URL / Base Path"
+            updateModuleStatus(HubModule.WEBDAV) {
+                copy(
+                    running = false,
+                    lastMessage = message,
+                    lastFinishedAtEpochMs = System.currentTimeMillis(),
+                    lastSuccess = false,
+                )
+            }
+            syncState.update { it.copy(statusMessage = message) }
+            return
+        }
+
+        viewModelScope.launch {
+            updateModuleStatus(HubModule.WEBDAV) {
+                copy(
+                    running = true,
+                    lastMessage = pendingMessage,
+                )
+            }
+            syncState.update { it.copy(statusMessage = pendingMessage) }
+            val message = runCatching { action() }.getOrElse {
+                val failure = it.message ?: "WebDAV 操作失败"
+                updateModuleStatus(HubModule.WEBDAV) {
+                    copy(
+                        running = false,
+                        lastMessage = failure,
+                        lastFinishedAtEpochMs = System.currentTimeMillis(),
+                        lastSuccess = false,
+                    )
+                }
+                syncState.update { it.copy(statusMessage = failure) }
+                return@launch
+            }
+
+            updateModuleStatus(HubModule.WEBDAV) {
+                copy(
+                    running = false,
+                    lastMessage = message,
+                    lastFinishedAtEpochMs = System.currentTimeMillis(),
+                    lastSuccess = true,
+                )
+            }
+            syncState.update { it.copy(statusMessage = message) }
+        }
+    }
+
     fun refreshTodayScreenEvents() {
         viewModelScope.launch {
             val logicalToday = com.a1157.mobilehub.core.logicalDateNow()
@@ -847,5 +949,6 @@ internal fun HubModule.label(): String {
         HubModule.AI -> "AI 总结"
         HubModule.TELEGRAM -> "Telegram"
         HubModule.GITHUB -> "GitHub"
+        HubModule.WEBDAV -> "WebDAV 备份"
     }
 }

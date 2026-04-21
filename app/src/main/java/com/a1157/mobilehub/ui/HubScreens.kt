@@ -72,6 +72,7 @@ import com.a1157.mobilehub.core.BilibiliSnapshot
 import com.a1157.mobilehub.core.DetectableRuleConditionEntity
 import com.a1157.mobilehub.core.DetectableRuleRuntimeEntity
 import com.a1157.mobilehub.core.DetectableRuleType
+import com.a1157.mobilehub.core.Defaults
 import com.a1157.mobilehub.core.ExperimentalWhuPageCapture
 import com.a1157.mobilehub.core.HubModule
 import com.a1157.mobilehub.core.JournalEntryEntity
@@ -99,6 +100,10 @@ private enum class LifeHubTab(
 fun MobileHubApp(
     uiState: HubUiState,
     onSaveSettings: (AppSettings) -> Unit,
+    onTestWebDav: (AppSettings) -> Unit,
+    onListRecentWebDavBackups: (AppSettings) -> Unit,
+    onBackupToWebDav: (AppSettings) -> Unit,
+    onRestoreLatestWebDavBackup: (AppSettings) -> Unit,
     onImportCourseSchedule: (android.net.Uri) -> Unit,
     onImportExperimentalWhuSchedule: (ExperimentalWhuPageCapture) -> Unit,
     onClearCourseSchedule: () -> Unit,
@@ -162,6 +167,10 @@ fun MobileHubApp(
                     uiState = uiState,
                     onOpenUsageAccess = onOpenUsageAccess,
                     onSaveSettings = onSaveSettings,
+                    onTestWebDav = onTestWebDav,
+                    onListRecentWebDavBackups = onListRecentWebDavBackups,
+                    onBackupToWebDav = onBackupToWebDav,
+                    onRestoreLatestWebDavBackup = onRestoreLatestWebDavBackup,
                     onImportCourseSchedule = onImportCourseSchedule,
                     onStartWhuExperimentalImport = {
                         showSettings = false
@@ -1532,6 +1541,14 @@ private fun JournalMarkdownSection(
                 content = textFieldValue.text,
                 modifier = Modifier.heightIn(min = previewMinHeight),
                 emptyText = emptyText,
+                onContentChange = { updated ->
+                    onValueChange(
+                        TextFieldValue(
+                            text = updated,
+                            selection = TextRange(updated.length),
+                        ),
+                    )
+                },
             )
         } else {
             androidx.compose.material3.OutlinedTextField(
@@ -3287,6 +3304,10 @@ private fun SettingsScreen(
     uiState: HubUiState,
     onOpenUsageAccess: () -> Unit,
     onSaveSettings: (AppSettings) -> Unit,
+    onTestWebDav: (AppSettings) -> Unit,
+    onListRecentWebDavBackups: (AppSettings) -> Unit,
+    onBackupToWebDav: (AppSettings) -> Unit,
+    onRestoreLatestWebDavBackup: (AppSettings) -> Unit,
     onImportCourseSchedule: (android.net.Uri) -> Unit,
     onStartWhuExperimentalImport: () -> Unit,
     onClearCourseSchedule: () -> Unit,
@@ -3314,9 +3335,11 @@ private fun SettingsScreen(
     var aiOpen by rememberSaveable { mutableStateOf(false) }
     var telegramOpen by rememberSaveable { mutableStateOf(false) }
     var githubOpen by rememberSaveable { mutableStateOf(false) }
+    var backupOpen by rememberSaveable { mutableStateOf(false) }
     var bilibiliOpen by rememberSaveable { mutableStateOf(false) }
     var scheduleOpen by rememberSaveable { mutableStateOf(false) }
     var policyOpen by rememberSaveable { mutableStateOf(false) }
+    var showRestoreWebDavConfirm by rememberSaveable { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -3432,6 +3455,99 @@ private fun SettingsScreen(
                 )
             }
             ModuleStatusLine(uiState.moduleStatus(HubModule.GITHUB))
+        }
+
+        CollapsibleGlassCard(
+            "BACKUP",
+            "WebDAV 备份",
+            if (form.webdavEnabled && form.webdavBaseUrl.isNotBlank()) "已配置" else "未配置",
+            backupOpen,
+            { backupOpen = !backupOpen },
+        ) {
+            ToggleRow(
+                title = "启用 WebDAV",
+                summary = "把结构化数据和日记图片备份到你自己的 WebDAV 存储。",
+                checked = form.webdavEnabled,
+                onCheckedChange = {
+                    val updatedForm = form.copy(webdavEnabled = it)
+                    form = updatedForm
+                    saveFormIfValid(updatedForm)
+                },
+            )
+            SettingField(
+                "Base URL",
+                form.webdavBaseUrl,
+                "https://dav.example.com/remote.php/dav/files/name/",
+                onValueCommitted = { saveFormIfValid() },
+            ) { form = form.copy(webdavBaseUrl = it) }
+            SettingField(
+                "Username",
+                form.webdavUsername,
+                "dav-user",
+                onValueCommitted = { saveFormIfValid() },
+            ) { form = form.copy(webdavUsername = it) }
+            SettingField(
+                "Password",
+                form.webdavPassword,
+                "WebDAV 密码或应用专用密码",
+                secret = true,
+                onValueCommitted = { saveFormIfValid() },
+            ) { form = form.copy(webdavPassword = it) }
+            SettingField(
+                "Base Path",
+                form.webdavBasePath,
+                Defaults.WebDavBasePath,
+                onValueCommitted = { saveFormIfValid() },
+            ) { form = form.copy(webdavBasePath = it) }
+            ToggleRow(
+                title = "自动备份",
+                summary = "后台按 POLICY 里的 Sync Interval Hours 周期执行 WebDAV 备份。",
+                checked = form.webdavAutoBackupEnabled,
+                onCheckedChange = {
+                    val updatedForm = form.copy(webdavAutoBackupEnabled = it)
+                    form = updatedForm
+                    saveFormIfValid(updatedForm)
+                },
+            )
+            ToggleRow(
+                title = "备份图片",
+                summary = "把 `files/journal_images/` 一起上传，便于新设备整包恢复。",
+                checked = form.webdavBackupImages,
+                onCheckedChange = {
+                    val updatedForm = form.copy(webdavBackupImages = it)
+                    form = updatedForm
+                    saveFormIfValid(updatedForm)
+                },
+            )
+            SettingField(
+                "Retention Count",
+                form.webdavBackupRetentionCount,
+                Defaults.WebDavBackupRetentionCount.toString(),
+                keyboardType = KeyboardType.Number,
+                error = validateInt(form.webdavBackupRetentionCount, 1, 90),
+                onValueCommitted = { saveFormIfValid() },
+            ) { form = form.copy(webdavBackupRetentionCount = it.filter(Char::isDigit)) }
+            Text(
+                text = "自动备份已接入后台 Worker；执行周期复用 POLICY -> Sync Interval Hours。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            val webDavBusy = uiState.moduleStatus(HubModule.WEBDAV).running
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                PrimaryAction("测试连接", enabled = !webDavBusy) { onTestWebDav(currentSettings) }
+                SecondaryAction("查看最近备份", enabled = !webDavBusy) { onListRecentWebDavBackups(currentSettings) }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                PrimaryAction("立即备份", enabled = !webDavBusy) { onBackupToWebDav(currentSettings) }
+                SecondaryAction("恢复最近一份", enabled = !webDavBusy) { showRestoreWebDavConfirm = true }
+            }
+            ModuleStatusLine(uiState.moduleStatus(HubModule.WEBDAV))
         }
 
         // ── Bilibili ──
@@ -3603,6 +3719,25 @@ private fun SettingsScreen(
         )
 
         Spacer(modifier = Modifier.height(8.dp))
+    }
+
+    if (showRestoreWebDavConfirm) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showRestoreWebDavConfirm = false },
+            title = { Text("从最近备份恢复") },
+            text = {
+                Text("会用最近一份 WebDAV 备份覆盖当前本地日记 / 原则 / 规则 / 图片。这个操作不可撤销。")
+            },
+            confirmButton = {
+                PrimaryAction("继续恢复") {
+                    showRestoreWebDavConfirm = false
+                    onRestoreLatestWebDavBackup(currentSettings)
+                }
+            },
+            dismissButton = {
+                SecondaryAction("取消") { showRestoreWebDavConfirm = false }
+            },
+        )
     }
 }
 

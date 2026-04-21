@@ -395,6 +395,16 @@ class SyncCoordinator(
                 saveModuleResult("github/sync", refreshed)
                 return@coroutineScope refreshed
             }
+
+            HubModule.WEBDAV -> {
+                return@coroutineScope saveAndReturn(
+                    "webdav/unsupported",
+                    baseSnapshot.copy(
+                        createdAtEpochMs = createdAt,
+                        errorMessage = "WebDAV 不属于同步模块刷新，请在设置页使用测试/备份/恢复操作",
+                    ),
+                )
+            }
         }
     }
 

@@ -389,6 +389,14 @@ internal data class SettingsForm(
     val maimemoTodayLimit: String,
     val usageStatsTopPackages: String,
     val sleepTimelineStartHour: String,
+    val webdavEnabled: Boolean,
+    val webdavBaseUrl: String,
+    val webdavUsername: String,
+    val webdavPassword: String,
+    val webdavBasePath: String,
+    val webdavAutoBackupEnabled: Boolean,
+    val webdavBackupImages: Boolean,
+    val webdavBackupRetentionCount: String,
     val bilibiliSessdata: String,
 ) {
     fun toSettings(): AppSettings {
@@ -433,6 +441,16 @@ internal data class SettingsForm(
             sleepTimelineStartHour = sleepTimelineStartHour.toIntOrNull()
                 ?.takeIf { it in 0..23 }
                 ?: DAY_BOUNDARY_HOUR,
+            webdavEnabled = webdavEnabled,
+            webdavBaseUrl = webdavBaseUrl.trim(),
+            webdavUsername = webdavUsername.trim(),
+            webdavPassword = webdavPassword,
+            webdavBasePath = webdavBasePath.trim().ifBlank { Defaults.WebDavBasePath },
+            webdavAutoBackupEnabled = webdavAutoBackupEnabled,
+            webdavBackupImages = webdavBackupImages,
+            webdavBackupRetentionCount = webdavBackupRetentionCount.toIntOrNull()
+                ?.coerceIn(1, 90)
+                ?: Defaults.WebDavBackupRetentionCount,
             bilibiliSessdata = bilibiliSessdata.trim(),
         )
     }
@@ -478,6 +496,14 @@ internal data class SettingsForm(
                 maimemoTodayLimit = settings.maimemoTodayLimit.toString(),
                 usageStatsTopPackages = settings.usageStatsTopPackages.toString(),
                 sleepTimelineStartHour = settings.sleepTimelineStartHour.toString(),
+                webdavEnabled = settings.webdavEnabled,
+                webdavBaseUrl = settings.webdavBaseUrl,
+                webdavUsername = settings.webdavUsername,
+                webdavPassword = settings.webdavPassword,
+                webdavBasePath = settings.webdavBasePath,
+                webdavAutoBackupEnabled = settings.webdavAutoBackupEnabled,
+                webdavBackupImages = settings.webdavBackupImages,
+                webdavBackupRetentionCount = settings.webdavBackupRetentionCount.toString(),
                 bilibiliSessdata = settings.bilibiliSessdata,
             )
         }
@@ -498,6 +524,7 @@ internal fun SettingsForm.hasValidationErrors(): Boolean {
         retentionDays to (1 to 30),
         usageStatsTopPackages to (1 to 50),
         sleepTimelineStartHour to (0 to 23),
+        webdavBackupRetentionCount to (1 to 90),
     ).any { (value, range) ->
         validateInt(value, range.first, range.second) != null
     } || validateDate(semesterStartDate) != null

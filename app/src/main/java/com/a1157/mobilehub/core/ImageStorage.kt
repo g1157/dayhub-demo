@@ -105,6 +105,46 @@ class ImageStorage(context: Context) {
         }
     }
 
+    fun managedPath(fileName: String): String {
+        return File(imageDir, fileName).absolutePath
+    }
+
+    fun listManagedImageNames(): Set<String> {
+        return imageDir.listFiles()
+            ?.filter { it.isFile }
+            ?.map { it.name }
+            ?.toSet()
+            ?: emptySet()
+    }
+
+    suspend fun restoreImage(fileName: String, bytes: ByteArray): String = withContext(Dispatchers.IO) {
+        val destFile = File(imageDir, fileName)
+        destFile.outputStream().use { it.write(bytes) }
+
+        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            ?: throw IllegalStateException("Unable to decode restored image")
+        val thumbBitmap = scaleDownTo(decoded, 240)
+        File(thumbDir, fileName).outputStream().use { out ->
+            thumbBitmap.compress(Bitmap.CompressFormat.JPEG, 70, out)
+        }
+        if (thumbBitmap !== decoded) thumbBitmap.recycle()
+        decoded.recycle()
+        destFile.absolutePath
+    }
+
+    fun deleteManagedImagesExcept(keepFileNames: Set<String>) {
+        imageDir.listFiles()?.forEach { file ->
+            if (file.isFile && file.name !in keepFileNames) {
+                file.delete()
+            }
+        }
+        thumbDir.listFiles()?.forEach { file ->
+            if (file.isFile && file.name !in keepFileNames) {
+                file.delete()
+            }
+        }
+    }
+
     private fun calculateInSampleSize(
         width: Int,
         height: Int,

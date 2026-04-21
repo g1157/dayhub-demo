@@ -256,7 +256,7 @@ class AppContainer(context: Context) {
         }
     }
 
-    private val database = Room.databaseBuilder(
+    internal val database = Room.databaseBuilder(
         appContext,
         HubDatabase::class.java,
         "mobile-hub.db",
@@ -296,10 +296,25 @@ class AppContainer(context: Context) {
     private val telegramRepository = TelegramRepository(httpClient)
     private val githubRepository = GithubRepository(httpClient)
     private val bilibiliRepository = BilibiliRepository(okHttpClient, json)
+    private val webDavRepository = WebDavRepository(okHttpClient)
 
     val syncScheduler = SyncScheduler(appContext)
     val guardrailScheduler = GuardrailScheduler(appContext)
+    internal val webDavBackupScheduler = WebDavBackupScheduler(appContext)
     val bilibiliRepo: BilibiliRepository get() = bilibiliRepository
+    internal val webDavBackupManager = WebDavBackupManager(
+        json = json,
+        database = database,
+        settingsStore = settingsStore,
+        journalStore = journalStore,
+        principleStore = principleStore,
+        principleRuleStore = principleRuleStore,
+        detectableRuleConditionStore = detectableRuleConditionStore,
+        detectableRuleRuntimeStore = detectableRuleRuntimeStore,
+        detectableRuleEventStore = detectableRuleEventStore,
+        imageStorage = imageStorage,
+        webDavRepository = webDavRepository,
+    )
     val guardrailEngine = GuardrailEngine(
         usageStatsRepository = usageStatsRepository,
         principleStore = principleStore,
@@ -326,7 +341,9 @@ class AppContainer(context: Context) {
     )
 
     init {
-        syncScheduler.schedule(settingsStore.current())
+        val settings = settingsStore.current()
+        syncScheduler.schedule(settings)
+        webDavBackupScheduler.schedule(settings)
         guardrailScheduler.schedule()
     }
 }

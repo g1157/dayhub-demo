@@ -753,10 +753,10 @@ life-hub/
       manifest.json
       journal_entries.json
       principles.json
-      principle_children.json
-      guardrail_rules.json
-      guardrail_runtime.json
-      guardrail_events.json
+      principle_rules.json
+      detectable_rule_conditions.json
+      detectable_rule_runtime.json
+      detectable_rule_events.json
       settings_redacted.json
       images/
         2026-04-18-xxx.jpg
@@ -767,15 +767,15 @@ life-hub/
 ```json
 {
   "appVersion": "0.2.0",
-  "schemaVersion": 5,
+  "schemaVersion": 6,
   "exportedAt": "2026-04-20T22:30:00+08:00",
   "includesImages": true,
   "counts": {
     "journalEntries": 120,
     "principles": 18,
-    "principleChildren": 9,
-    "guardrailRules": 4,
-    "guardrailEvents": 62
+    "principleRules": 9,
+    "detectableRuleConditions": 4,
+    "detectableRuleEvents": 62
   }
 }
 ```
@@ -852,13 +852,14 @@ ToggleRow(
 
 ### 验收标准
 
-- [ ] Settings 可配置 WebDAV 基本参数
-- [ ] 可测试连接并给出 HTTP 级错误信息
-- [ ] 可手动上传一份完整备份
-- [ ] 可选是否包含图片
-- [ ] 可从最近一份备份恢复
-- [ ] 保留最近 N 份备份
-- [ ] GitHub 每日总结与 WebDAV 备份职责不混淆
+- [x] Settings 可配置 WebDAV 基本参数
+- [x] 可测试连接并给出 HTTP 级错误信息
+- [x] 可手动上传一份完整备份
+- [x] 可选是否包含图片
+- [x] 可从最近一份备份恢复
+- [x] 保留最近 N 份备份
+- [x] GitHub 每日总结与 WebDAV 备份职责不混淆
+- [x] 已接入后台周期 WebDAV 备份 Worker（复用 Sync Interval Hours）
 
 ### 建议提交拆分
 

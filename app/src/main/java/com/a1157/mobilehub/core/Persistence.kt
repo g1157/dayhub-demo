@@ -103,6 +103,9 @@ interface JournalDao {
 
     @Query("SELECT COUNT(*) FROM journal_entries")
     fun observeCount(): Flow<Int>
+
+    @Query("DELETE FROM journal_entries")
+    suspend fun clearAll()
 }
 
 data class JournalMoodSummary(
@@ -144,6 +147,9 @@ interface PrincipleDao {
 
     @Query("SELECT * FROM principles WHERE id = :id")
     suspend fun getById(id: Long): PrincipleEntity?
+
+    @Query("DELETE FROM principles")
+    suspend fun clearAll()
 }
 
 // ─── Principle Rules / Detectable Rule Execution ──────────────────────────────
@@ -303,6 +309,9 @@ interface PrincipleRuleDao {
 
     @Query("SELECT * FROM principle_rules WHERE id = :id")
     suspend fun getById(id: Long): PrincipleRuleEntity?
+
+    @Query("DELETE FROM principle_rules")
+    suspend fun clearAll()
 }
 
 @Dao
@@ -330,6 +339,9 @@ interface DetectableRuleConditionDao {
 
     @Query("SELECT * FROM detectable_rule_conditions WHERE id = :id")
     suspend fun getById(id: Long): DetectableRuleConditionEntity?
+
+    @Query("DELETE FROM detectable_rule_conditions")
+    suspend fun clearAll()
 }
 
 @Dao
@@ -377,6 +389,9 @@ interface DetectableRuleRuntimeDao {
         """,
     )
     suspend fun getTopUrgent(): DetectableRuleRuntimeEntity?
+
+    @Query("DELETE FROM detectable_rule_runtime")
+    suspend fun clearAll()
 }
 
 @Dao
@@ -398,6 +413,9 @@ interface DetectableRuleEventDao {
 
     @Query("SELECT * FROM detectable_rule_events WHERE conditionId = :conditionId ORDER BY createdAtEpochMs DESC LIMIT 1")
     suspend fun latestByCondition(conditionId: Long): DetectableRuleEventEntity?
+
+    @Query("DELETE FROM detectable_rule_events")
+    suspend fun clearAll()
 }
 
 // Legacy names kept temporarily so mid-refactor code continues to compile.

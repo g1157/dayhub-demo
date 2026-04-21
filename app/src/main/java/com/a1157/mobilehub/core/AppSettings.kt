@@ -15,6 +15,8 @@ object Defaults {
     const val MaimemoRecordLimit = 300
     const val MaimemoFocusLimit = 8
     const val MaimemoEnrichLimit = 8
+    const val WebDavBasePath = "life-hub"
+    const val WebDavBackupRetentionCount = 14
     const val PromptTemplate = """
 You are a strict personal behavior auditor. Analyze the user's day from the perspective of "what am I actually doing?"
 Return JSON only with this exact schema:
@@ -102,6 +104,14 @@ data class AppSettings(
     val maimemoTodayLimit: Int = 50,
     val usageStatsTopPackages: Int = 8,
     val sleepTimelineStartHour: Int = DAY_BOUNDARY_HOUR,
+    val webdavEnabled: Boolean = false,
+    val webdavBaseUrl: String = "",
+    val webdavUsername: String = "",
+    val webdavPassword: String = "",
+    val webdavBasePath: String = Defaults.WebDavBasePath,
+    val webdavAutoBackupEnabled: Boolean = false,
+    val webdavBackupImages: Boolean = true,
+    val webdavBackupRetentionCount: Int = Defaults.WebDavBackupRetentionCount,
     val bilibiliSessdata: String = "",
 ) {
     fun canRunAiSummary(): Boolean {
@@ -121,6 +131,14 @@ data class AppSettings(
 
     fun canSendTelegram(): Boolean {
         return telegramBotToken.isNotBlank() && telegramChatId.isNotBlank()
+    }
+
+    fun canUseWebDav(): Boolean {
+        return webdavBaseUrl.isNotBlank() && webdavBasePath.isNotBlank()
+    }
+
+    fun canScheduleWebDavAutoBackup(): Boolean {
+        return webdavEnabled && webdavAutoBackupEnabled && canUseWebDav()
     }
 
     fun goalContext(goalEntries: List<String> = emptyList()): GoalContext {

@@ -1,8 +1,8 @@
 # Life Hub 功能演进路线图
 
 > 生成日期: 2026-04-16
-> 基于 commit: 1924a9b (feat: DayHub - personal life data digitization hub)
-> 最后更新: 2026-04-16 (三方审查后微调)
+> 状态基线: 2026-04-21 live repo audit + build/test verification
+> 最后更新: 2026-04-21
 
 ## 文档索引
 
@@ -13,6 +13,15 @@
 | Phase 3 (P1+P4) | [phase-3-ai-chat-and-architecture.md](phase-3-ai-chat-and-architecture.md) | 目标迁移 + 想法架构重构 + 可配置卡片骨架 + AI 聊天小框 | ~20h |
 | Phase 4 (P3+P5) | [phase-4-advanced-features.md](phase-4-advanced-features.md) | 课表 ICS 导入 + Widget + WebDAV 备份/恢复 (暂缓前台精灵) | ~26h |
 | Phase 5 (P1.5) | [phase-5-principle-child-and-guardrail.md](phase-5-principle-child-and-guardrail.md) | Principle -> Rule 模型纠偏 + 可检测执行层 + 运行态卡片迁移 | ~16h |
+
+## 当前 live 状态概览
+
+- **已完成主线**: Phase 1、Phase 5 已基本落地；Phase 2/3/4 中也已有大量实现进入 live 代码。
+- **当前仍待做**:
+  - AI chat / "问问今天"
+  - WebDAV 真机连通回归
+  - 真机回归（图片迁移、journal 回显、一次真实同步链路）
+- **本页用途**: 这份文档现在既保留原始路线图，也同步标注当前 live repo 完成度，避免再把已落地项误判成 backlog。
 
 ## 补充策略笔记
 
@@ -57,20 +66,20 @@ P5：暂缓
 
 | # | 功能 | Phase | 优先级 | 状态 |
 |---|------|-------|--------|------|
-| 8 | 日记图片修复 + EXIF 修正 + 压缩 + 缩略图 | Phase 1 | P0 | 待实施 |
-| 2 | 睡眠文案修正 (标注为推测) | Phase 1 | P0 | 待实施 |
-| 5 | Tab 切换性能 (HorizontalPager + LazyColumn) | Phase 1 | P0 | 待实施 |
-| 1 | 原则页排序 (想法→原则→目标) | Phase 1 | P0 | 待实施 |
-| 9 | 日记小确幸模块 | Phase 1 | P0 | 待实施 |
-| 10 | 想法架构重构 (日记捕获 + 原则沉淀) | Phase 3 | P1 | 待实施 |
-| — | 目标从 Settings 迁移到 Principles | Phase 3 | P1 | 待实施 |
-| — | 可配置卡片骨架（组件块开关 + 自定义顺序） | Phase 3 | P1 | 待实施 |
-| 3 | 日记 Markdown 支持 | Phase 2 | P2 | 待实施 |
-| 2+ | 睡眠分钟级算法精度优化 | Phase 2 | P2 | 待实施 |
-| 4 | 课表查询 (ICS 导入) | Phase 4 | P3 | 待实施 |
-| — | WebDAV 备份 / 恢复配置 | Phase 4 | P3 | 待实施 |
-| 6 | AI 聊天小框 ("问问今天") | Phase 3 | P4 | 待实施 |
-| 7 | 常驻前台精灵 → Widget | Phase 4 | P5 | 暂缓 |
+| 8 | 日记图片修复 + EXIF 修正 + 压缩 + 缩略图 | Phase 1 | P0 | 代码完成，待真机回归 |
+| 2 | 睡眠文案修正 (标注为推测) | Phase 1 | P0 | 已完成 |
+| 5 | Tab 切换性能 (HorizontalPager + LazyColumn) | Phase 1 | P0 | 已完成 |
+| 1 | 原则页排序 (想法→原则→目标) | Phase 1 | P0 | 已完成 |
+| 9 | 日记小确幸模块 | Phase 1 | P0 | 代码完成，待真机回归 |
+| 10 | 想法架构重构 (日记捕获 + 原则沉淀) | Phase 3 | P1 | 部分完成 |
+| — | 目标从 Settings 迁移到 Principles | Phase 3 | P1 | 已完成（保留兼容字段） |
+| — | 可配置卡片骨架（组件块开关 + 自定义顺序） | Phase 3 | P1 | 已完成 |
+| 3 | 日记 Markdown 支持 | Phase 2 | P2 | 已完成 |
+| 2+ | 睡眠分钟级算法精度优化 | Phase 2 | P2 | 已完成 |
+| 4 | 课表查询 (ICS 导入) | Phase 4 | P3 | 已完成 |
+| — | WebDAV 备份 / 恢复配置 | Phase 4 | P3 | 手动/后台备份/恢复代码已完成；待真机联调 |
+| 6 | AI 聊天小框 ("问问今天") | Phase 3 | P4 | 未开始 |
+| 7 | 常驻前台精灵 → Widget | Phase 4 | P5 | Widget 已完成，前台精灵暂缓 |
 
 ## 关键技术决策
 
@@ -101,10 +110,17 @@ P5：暂缓
 ## 数据库迁移路径
 
 ```
-v5 (当前) → v6: 语义收敛到 `PrincipleRule*`（待实施）
+v6 (当前): 已收口到 `PrincipleRule*` / `DetectableRule*`
+后续若继续裁掉旧兼容命名，再补增量迁移
 ```
 
-**重要**: 语义模型已经改成 `Principle -> Rule`，但当前数据库仍保留 `PrincipleChild* / Guardrail*` 旧命名。真正收口到 `PrincipleRule*` 时必须补显式迁移，不能依赖 destructive migration。
+**重要**: live 数据库已经完成 `v5 -> v6` 显式迁移，真实 schema 不再是 `PrincipleChild* / Guardrail*`。当前代码里保留的旧命名主要用于兼容中间调用链与 typealias，不应再当作持久层真相。
+
+## 当前建议开发顺序
+
+1. WebDAV 真机连通回归
+2. 真机回归与旧兼容字段清理
+3. AI chat / "问问今天"（当前轮次暂不优先）
 
 ## 三方审查关键补充点
 

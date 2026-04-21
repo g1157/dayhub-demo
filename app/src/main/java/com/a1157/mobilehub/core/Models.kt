@@ -341,6 +341,7 @@ enum class HubModule {
     AI,
     TELEGRAM,
     GITHUB,
+    WEBDAV,
 }
 
 @Serializable

@@ -43,6 +43,10 @@ class MainActivity : ComponentActivity() {
                 MobileHubApp(
                     uiState = uiState,
                     onSaveSettings = viewModel::saveSettings,
+                    onTestWebDav = viewModel::testWebDavConnection,
+                    onListRecentWebDavBackups = viewModel::listRecentWebDavBackups,
+                    onBackupToWebDav = viewModel::backupToWebDav,
+                    onRestoreLatestWebDavBackup = viewModel::restoreLatestWebDavBackup,
                     onImportCourseSchedule = viewModel::importCourseSchedule,
                     onImportExperimentalWhuSchedule = viewModel::importExperimentalWhuSchedule,
                     onClearCourseSchedule = viewModel::clearCourseSchedule,

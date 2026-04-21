@@ -23,49 +23,34 @@ class SettingsFormTest {
 
     @Test
     fun toSettingsFallsBackToLogicalDayBoundaryForInvalidSleepTimelineHour() {
-        val settings = SettingsForm(
-            readwiseToken = "",
-            readwiseWindowDays = "7",
-            maimemoToken = "",
-            maimemoWindowDays = "7",
-            maimemoRecordLimit = "300",
-            maimemoFocusLimit = "8",
-            maimemoEnrichLimit = "8",
-            openAiBaseUrl = "",
-            openAiApiKey = "",
-            openAiModel = "",
-            openAiTimeoutSeconds = "90",
-            openAiPromptTemplate = "",
-            openAiPreferStream = true,
-            githubToken = "",
-            githubOwner = "",
-            githubRepo = "",
-            githubBranch = "main",
-            githubBasePathTemplate = "",
-            githubCommitMessageTemplate = "",
-            telegramBotToken = "",
-            telegramChatId = "",
-            cliproxyBaseUrl = "",
-            cliproxyManagementKey = "",
-            cliproxyHealthPath = "/",
-            cliproxyAuthFilesPath = "/v0/management/auth-files",
-            shortTermGoal = "",
-            midTermGoal = "",
-            longTermGoal = "",
-            insightBlockOrder = emptyList(),
-            hiddenInsightBlocks = emptyList(),
-            semesterStartDate = "",
-            syncIntervalHours = "6",
-            periodicSyncEnabled = true,
-            retentionDays = "3",
-            readwisePageSize = "20",
-            maimemoTodayLimit = "50",
-            usageStatsTopPackages = "8",
-            sleepTimelineStartHour = "99",
-            bilibiliSessdata = "",
-        ).toSettings()
+        val settings = SettingsForm.fromSettings(AppSettings())
+            .copy(sleepTimelineStartHour = "99")
+            .toSettings()
 
         assertEquals(DAY_BOUNDARY_HOUR, settings.sleepTimelineStartHour)
+    }
+
+    @Test
+    fun webDavFieldsRoundTripThroughSettingsForm() {
+        val settings = SettingsForm.fromSettings(AppSettings()).copy(
+            webdavEnabled = true,
+            webdavBaseUrl = " https://dav.example.com/root/ ",
+            webdavUsername = "demo",
+            webdavPassword = "secret",
+            webdavBasePath = " backups/mobile-hub ",
+            webdavAutoBackupEnabled = true,
+            webdavBackupImages = false,
+            webdavBackupRetentionCount = "99",
+        ).toSettings()
+
+        assertTrue(settings.webdavEnabled)
+        assertEquals("https://dav.example.com/root/", settings.webdavBaseUrl)
+        assertEquals("demo", settings.webdavUsername)
+        assertEquals("secret", settings.webdavPassword)
+        assertEquals("backups/mobile-hub", settings.webdavBasePath)
+        assertTrue(settings.webdavAutoBackupEnabled)
+        assertFalse(settings.webdavBackupImages)
+        assertEquals(90, settings.webdavBackupRetentionCount)
     }
 
     @Test
@@ -73,6 +58,15 @@ class SettingsFormTest {
         val form = SettingsForm.fromSettings(AppSettings()).copy(
             readwisePageSize = "0",
             semesterStartDate = "2026/04/21",
+        )
+
+        assertTrue(form.hasValidationErrors())
+    }
+
+    @Test
+    fun hasValidationErrorsReturnsTrueForInvalidWebDavRetention() {
+        val form = SettingsForm.fromSettings(AppSettings()).copy(
+            webdavBackupRetentionCount = "0",
         )
 
         assertTrue(form.hasValidationErrors())
