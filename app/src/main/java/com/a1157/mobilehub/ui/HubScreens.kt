@@ -169,6 +169,7 @@ fun MobileHubApp(
                     },
                     onClearCourseSchedule = onClearCourseSchedule,
                     onRefreshModule = onRefreshModule,
+                    onRunDetectableRuleCheck = onRunDetectableRuleCheck,
                     onTestAi = onTestAi,
                     onTestGithub = onTestGithub,
                 )
@@ -253,7 +254,6 @@ fun MobileHubApp(
                 LifeHubTab.INSIGHTS -> ConfiguredInsightsScreen(
                     uiState = uiState,
                     onOpenUsageAccess = onOpenUsageAccess,
-                    onRunDetectableRuleCheck = onRunDetectableRuleCheck,
                     onRefreshScreenEvents = onRefreshScreenEvents,
                     onRefreshModule = onRefreshModule,
                     onRefreshBilibili = onRefreshBilibili,
@@ -1251,7 +1251,6 @@ private fun InsightBlockContent(
 private fun ConfiguredInsightsScreen(
     uiState: HubUiState,
     onOpenUsageAccess: () -> Unit,
-    onRunDetectableRuleCheck: () -> Unit,
     onRefreshScreenEvents: () -> Unit,
     onRefreshModule: (HubModule) -> Unit,
     onRefreshBilibili: () -> Unit,
@@ -1291,11 +1290,6 @@ private fun ConfiguredInsightsScreen(
                 PrimaryAction("打开授权设置", onClick = onOpenUsageAccess)
             }
         }
-
-        RuleExecutionStatusCard(
-            uiState = uiState,
-            onRunDetectableRuleCheck = onRunDetectableRuleCheck,
-        )
 
         if (latestSnapshot == null) {
             if (visibleBlocks.any { it == InsightBlock.Schedule } && uiState.courseSchedule.courses.isNotEmpty()) {
@@ -3297,6 +3291,7 @@ private fun SettingsScreen(
     onStartWhuExperimentalImport: () -> Unit,
     onClearCourseSchedule: () -> Unit,
     onRefreshModule: (HubModule) -> Unit,
+    onRunDetectableRuleCheck: () -> Unit,
     onTestAi: (AppSettings) -> Unit,
     onTestGithub: (AppSettings) -> Unit,
 ) {
@@ -3304,7 +3299,15 @@ private fun SettingsScreen(
     LaunchedEffect(uiState.settings) {
         form = SettingsForm.fromSettings(uiState.settings)
     }
+    fun saveFormIfValid(candidate: SettingsForm = form) {
+        if (candidate.hasValidationErrors()) return
+        val candidateSettings = candidate.toSettings()
+        if (candidateSettings != uiState.settings) {
+            onSaveSettings(candidateSettings)
+        }
+    }
     val currentSettings = form.toSettings()
+    val hasValidationErrors = form.hasValidationErrors()
 
     var readwiseOpen by rememberSaveable { mutableStateOf(false) }
     var maimemoOpen by rememberSaveable { mutableStateOf(false) }
@@ -3335,36 +3338,45 @@ private fun SettingsScreen(
             }
         }
 
+        RuleExecutionStatusCard(
+            uiState = uiState,
+            onRunDetectableRuleCheck = onRunDetectableRuleCheck,
+        )
+
         // ── Readwise ──
         CollapsibleGlassCard("READWISE", "阅读高亮", if (form.readwiseToken.isNotBlank()) "已配置" else "未配置", readwiseOpen, { readwiseOpen = !readwiseOpen }) {
-            SettingField("Readwise Token", form.readwiseToken, "rw_xxx", secret = true) { form = form.copy(readwiseToken = it) }
-            SettingField("Page Size", form.readwisePageSize, "100", keyboardType = KeyboardType.Number, error = validateInt(form.readwisePageSize, 1, 1000)) { form = form.copy(readwisePageSize = it.filter(Char::isDigit)) }
-            SettingField("Window Days", form.readwiseWindowDays, "3", keyboardType = KeyboardType.Number, error = validateInt(form.readwiseWindowDays, 1, 90)) { form = form.copy(readwiseWindowDays = it.filter(Char::isDigit)) }
+            SettingField("Readwise Token", form.readwiseToken, "rw_xxx", secret = true, onValueCommitted = { saveFormIfValid() }) { form = form.copy(readwiseToken = it) }
+            SettingField("Page Size", form.readwisePageSize, "100", keyboardType = KeyboardType.Number, error = validateInt(form.readwisePageSize, 1, 1000), onValueCommitted = { saveFormIfValid() }) { form = form.copy(readwisePageSize = it.filter(Char::isDigit)) }
+            SettingField("Window Days", form.readwiseWindowDays, "3", keyboardType = KeyboardType.Number, error = validateInt(form.readwiseWindowDays, 1, 90), onValueCommitted = { saveFormIfValid() }) { form = form.copy(readwiseWindowDays = it.filter(Char::isDigit)) }
             ModuleStatusLine(uiState.moduleStatus(HubModule.READWISE))
         }
 
         // ── Maimemo ──
         CollapsibleGlassCard("MAIMEMO", "墨墨背单词", if (form.maimemoToken.isNotBlank()) "已配置" else "未配置", maimemoOpen, { maimemoOpen = !maimemoOpen }) {
-            SettingField("Maimemo Token", form.maimemoToken, "mm_xxx", secret = true) { form = form.copy(maimemoToken = it) }
-            SettingField("Today Limit", form.maimemoTodayLimit, "120", keyboardType = KeyboardType.Number, error = validateInt(form.maimemoTodayLimit, 1, 500)) { form = form.copy(maimemoTodayLimit = it.filter(Char::isDigit)) }
-            SettingField("Record Limit", form.maimemoRecordLimit, "300", keyboardType = KeyboardType.Number, error = validateInt(form.maimemoRecordLimit, 1, 500)) { form = form.copy(maimemoRecordLimit = it.filter(Char::isDigit)) }
-            SettingField("Focus Limit", form.maimemoFocusLimit, "8", keyboardType = KeyboardType.Number, error = validateInt(form.maimemoFocusLimit, 1, 50)) { form = form.copy(maimemoFocusLimit = it.filter(Char::isDigit)) }
-            SettingField("Enrich Limit", form.maimemoEnrichLimit, "8", keyboardType = KeyboardType.Number, error = validateInt(form.maimemoEnrichLimit, 1, 50)) { form = form.copy(maimemoEnrichLimit = it.filter(Char::isDigit)) }
-            SettingField("Window Days", form.maimemoWindowDays, "14", keyboardType = KeyboardType.Number, error = validateInt(form.maimemoWindowDays, 1, 90)) { form = form.copy(maimemoWindowDays = it.filter(Char::isDigit)) }
+            SettingField("Maimemo Token", form.maimemoToken, "mm_xxx", secret = true, onValueCommitted = { saveFormIfValid() }) { form = form.copy(maimemoToken = it) }
+            SettingField("Today Limit", form.maimemoTodayLimit, "120", keyboardType = KeyboardType.Number, error = validateInt(form.maimemoTodayLimit, 1, 500), onValueCommitted = { saveFormIfValid() }) { form = form.copy(maimemoTodayLimit = it.filter(Char::isDigit)) }
+            SettingField("Record Limit", form.maimemoRecordLimit, "300", keyboardType = KeyboardType.Number, error = validateInt(form.maimemoRecordLimit, 1, 500), onValueCommitted = { saveFormIfValid() }) { form = form.copy(maimemoRecordLimit = it.filter(Char::isDigit)) }
+            SettingField("Focus Limit", form.maimemoFocusLimit, "8", keyboardType = KeyboardType.Number, error = validateInt(form.maimemoFocusLimit, 1, 50), onValueCommitted = { saveFormIfValid() }) { form = form.copy(maimemoFocusLimit = it.filter(Char::isDigit)) }
+            SettingField("Enrich Limit", form.maimemoEnrichLimit, "8", keyboardType = KeyboardType.Number, error = validateInt(form.maimemoEnrichLimit, 1, 50), onValueCommitted = { saveFormIfValid() }) { form = form.copy(maimemoEnrichLimit = it.filter(Char::isDigit)) }
+            SettingField("Window Days", form.maimemoWindowDays, "14", keyboardType = KeyboardType.Number, error = validateInt(form.maimemoWindowDays, 1, 90), onValueCommitted = { saveFormIfValid() }) { form = form.copy(maimemoWindowDays = it.filter(Char::isDigit)) }
             ModuleStatusLine(uiState.moduleStatus(HubModule.MAIMEMO))
         }
 
         // ── AI ──
         CollapsibleGlassCard("AI", "OpenAI-Compatible", if (form.openAiApiKey.isNotBlank()) "已配置" else "未配置", aiOpen, { aiOpen = !aiOpen }) {
-            SettingField("Base URL", form.openAiBaseUrl, "https://api.openai.com/v1") { form = form.copy(openAiBaseUrl = it) }
-            SettingField("API Key", form.openAiApiKey, "sk-xxx", secret = true) { form = form.copy(openAiApiKey = it) }
-            SettingField("Model", form.openAiModel, "gpt-4o-mini") { form = form.copy(openAiModel = it) }
-            SettingField("Timeout Seconds", form.openAiTimeoutSeconds, "90", keyboardType = KeyboardType.Number, error = validateInt(form.openAiTimeoutSeconds, 5, 600)) { form = form.copy(openAiTimeoutSeconds = it.filter(Char::isDigit)) }
+            SettingField("Base URL", form.openAiBaseUrl, "https://api.openai.com/v1", onValueCommitted = { saveFormIfValid() }) { form = form.copy(openAiBaseUrl = it) }
+            SettingField("API Key", form.openAiApiKey, "sk-xxx", secret = true, onValueCommitted = { saveFormIfValid() }) { form = form.copy(openAiApiKey = it) }
+            SettingField("Model", form.openAiModel, "gpt-4o-mini", onValueCommitted = { saveFormIfValid() }) { form = form.copy(openAiModel = it) }
+            SettingField("Timeout Seconds", form.openAiTimeoutSeconds, "90", keyboardType = KeyboardType.Number, error = validateInt(form.openAiTimeoutSeconds, 5, 600), onValueCommitted = { saveFormIfValid() }) { form = form.copy(openAiTimeoutSeconds = it.filter(Char::isDigit)) }
             ToggleRow(
                 title = "Prefer Stream",
                 summary = "支持 SSE 时优先流式渲染。",
                 checked = form.openAiPreferStream,
-                onCheckedChange = { form = form.copy(openAiPreferStream = it) },
+                onCheckedChange = {
+                    val updatedForm = form.copy(openAiPreferStream = it)
+                    form = updatedForm
+                    saveFormIfValid(updatedForm)
+                },
             )
             SettingField(
                 "Prompt Template",
@@ -3372,6 +3384,7 @@ private fun SettingsScreen(
                 "保留 {{date}} 和 {{context_json}} 占位符",
                 singleLine = false,
                 minLines = 6,
+                onValueCommitted = { saveFormIfValid() },
             ) { form = form.copy(openAiPromptTemplate = it) }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 PrimaryAction("测试 AI", enabled = !uiState.testingAi) { onTestAi(currentSettings) }
@@ -3389,24 +3402,24 @@ private fun SettingsScreen(
 
         // ── Telegram ──
         CollapsibleGlassCard("TELEGRAM", "即时推送", if (form.telegramBotToken.isNotBlank()) "已配置" else "未配置", telegramOpen, { telegramOpen = !telegramOpen }) {
-            SettingField("Bot Token", form.telegramBotToken, "123456:ABC-xxx", secret = true) { form = form.copy(telegramBotToken = it) }
-            SettingField("Chat ID", form.telegramChatId, "-1001234567890") { form = form.copy(telegramChatId = it) }
+            SettingField("Bot Token", form.telegramBotToken, "123456:ABC-xxx", secret = true, onValueCommitted = { saveFormIfValid() }) { form = form.copy(telegramBotToken = it) }
+            SettingField("Chat ID", form.telegramChatId, "-1001234567890", onValueCommitted = { saveFormIfValid() }) { form = form.copy(telegramChatId = it) }
             ModuleStatusLine(uiState.moduleStatus(HubModule.TELEGRAM))
         }
 
         // ── GitHub ──
         CollapsibleGlassCard("GITHUB", "Obsidian 同步", if (form.githubToken.isNotBlank()) "已配置" else "未配置", githubOpen, { githubOpen = !githubOpen }) {
-            SettingField("GitHub Token", form.githubToken, "ghp_xxx 或 github_pat_xxx", secret = true) { form = form.copy(githubToken = it) }
+            SettingField("GitHub Token", form.githubToken, "ghp_xxx 或 github_pat_xxx", secret = true, onValueCommitted = { saveFormIfValid() }) { form = form.copy(githubToken = it) }
             Text(
                 "获取方式: GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens → 对目标 repo 给 Contents: Read and write 权限",
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            SettingField("Owner", form.githubOwner, "your-username") { form = form.copy(githubOwner = it) }
-            SettingField("Repo", form.githubRepo, "my-obsidian-vault") { form = form.copy(githubRepo = it) }
-            SettingField("Branch", form.githubBranch, "main") { form = form.copy(githubBranch = it) }
-            SettingField("Path Template", form.githubBasePathTemplate, "DailyReviews/{yyyy}/{MM}/{yyyy-MM-dd}.md") { form = form.copy(githubBasePathTemplate = it) }
-            SettingField("Commit Template", form.githubCommitMessageTemplate, "docs: add review for {yyyy-MM-dd}") { form = form.copy(githubCommitMessageTemplate = it) }
+            SettingField("Owner", form.githubOwner, "your-username", onValueCommitted = { saveFormIfValid() }) { form = form.copy(githubOwner = it) }
+            SettingField("Repo", form.githubRepo, "my-obsidian-vault", onValueCommitted = { saveFormIfValid() }) { form = form.copy(githubRepo = it) }
+            SettingField("Branch", form.githubBranch, "main", onValueCommitted = { saveFormIfValid() }) { form = form.copy(githubBranch = it) }
+            SettingField("Path Template", form.githubBasePathTemplate, "DailyReviews/{yyyy}/{MM}/{yyyy-MM-dd}.md", onValueCommitted = { saveFormIfValid() }) { form = form.copy(githubBasePathTemplate = it) }
+            SettingField("Commit Template", form.githubCommitMessageTemplate, "docs: add review for {yyyy-MM-dd}", onValueCommitted = { saveFormIfValid() }) { form = form.copy(githubCommitMessageTemplate = it) }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 PrimaryAction("测试 GitHub", enabled = !uiState.testingGithub) { onTestGithub(currentSettings) }
                 ModuleRefreshButton(HubModule.GITHUB, uiState.moduleStatus(HubModule.GITHUB), uiState.syncing, onRefreshModule)
@@ -3436,7 +3449,11 @@ private fun SettingsScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 PrimaryAction("登录B站获取") { showBiliLogin = true }
                 if (form.bilibiliSessdata.isNotBlank()) {
-                    SecondaryAction("清除") { form = form.copy(bilibiliSessdata = "") }
+                    SecondaryAction("清除") {
+                        val updatedForm = form.copy(bilibiliSessdata = "")
+                        form = updatedForm
+                        saveFormIfValid(updatedForm)
+                    }
                 }
             }
 
@@ -3445,6 +3462,7 @@ private fun SettingsScreen(
                 form.bilibiliSessdata,
                 "也可以手动粘贴 SESSDATA 值",
                 secret = true,
+                onValueCommitted = { saveFormIfValid() },
             ) { form = form.copy(bilibiliSessdata = it) }
 
             if (showBiliLogin) {
@@ -3454,7 +3472,9 @@ private fun SettingsScreen(
                     text = {
                         BilibiliLoginScreen(
                             onSessionObtained = { sessdata ->
-                                form = form.copy(bilibiliSessdata = sessdata)
+                                val updatedForm = form.copy(bilibiliSessdata = sessdata)
+                                form = updatedForm
+                                saveFormIfValid(updatedForm)
                                 showBiliLogin = false
                             },
                             onDismiss = { showBiliLogin = false },
@@ -3483,6 +3503,7 @@ private fun SettingsScreen(
                 form.semesterStartDate,
                 "2026-02-24",
                 error = validateDate(form.semesterStartDate),
+                onValueCommitted = { saveFormIfValid() },
             ) { form = form.copy(semesterStartDate = it) }
             Text(
                 text = when {
@@ -3525,7 +3546,9 @@ private fun SettingsScreen(
                 val index = updatedOrder.indexOf(blockId)
                 if (index > 0) {
                     java.util.Collections.swap(updatedOrder, index, index - 1)
-                    form = form.copy(insightBlockOrder = updatedOrder)
+                    val updatedForm = form.copy(insightBlockOrder = updatedOrder)
+                    form = updatedForm
+                    saveFormIfValid(updatedForm)
                 }
             },
             onMoveDown = { blockId ->
@@ -3533,7 +3556,9 @@ private fun SettingsScreen(
                 val index = updatedOrder.indexOf(blockId)
                 if (index in 0 until updatedOrder.lastIndex) {
                     java.util.Collections.swap(updatedOrder, index, index + 1)
-                    form = form.copy(insightBlockOrder = updatedOrder)
+                    val updatedForm = form.copy(insightBlockOrder = updatedOrder)
+                    form = updatedForm
+                    saveFormIfValid(updatedForm)
                 }
             },
             onVisibilityChange = { blockId, visible ->
@@ -3541,7 +3566,9 @@ private fun SettingsScreen(
                 val updatedHidden = form.hiddenInsightBlocks.toMutableSet().apply {
                     if (visible) remove(blockId) else add(blockId)
                 }
-                form = form.copy(hiddenInsightBlocks = updatedOrder.filter { it in updatedHidden })
+                val updatedForm = form.copy(hiddenInsightBlocks = updatedOrder.filter { it in updatedHidden })
+                form = updatedForm
+                saveFormIfValid(updatedForm)
             },
         )
 
@@ -3551,12 +3578,16 @@ private fun SettingsScreen(
                 title = "启用周期同步",
                 summary = "后台通过 WorkManager 周期刷新。",
                 checked = form.periodicSyncEnabled,
-                onCheckedChange = { form = form.copy(periodicSyncEnabled = it) },
+                onCheckedChange = {
+                    val updatedForm = form.copy(periodicSyncEnabled = it)
+                    form = updatedForm
+                    saveFormIfValid(updatedForm)
+                },
             )
-            SettingField("Sync Interval Hours", form.syncIntervalHours, "6", keyboardType = KeyboardType.Number, error = validateInt(form.syncIntervalHours, 1, 48)) { form = form.copy(syncIntervalHours = it.filter(Char::isDigit)) }
-            SettingField("Retention Days", form.retentionDays, "3", keyboardType = KeyboardType.Number, error = validateInt(form.retentionDays, 1, 30)) { form = form.copy(retentionDays = it.filter(Char::isDigit)) }
-            SettingField("Usage Top Packages", form.usageStatsTopPackages, "8", keyboardType = KeyboardType.Number, error = validateInt(form.usageStatsTopPackages, 1, 50)) { form = form.copy(usageStatsTopPackages = it.filter(Char::isDigit)) }
-            SettingField("Sleep Timeline Start Hour", form.sleepTimelineStartHour, "4", keyboardType = KeyboardType.Number, error = validateInt(form.sleepTimelineStartHour, 0, 23)) { form = form.copy(sleepTimelineStartHour = it.filter(Char::isDigit)) }
+            SettingField("Sync Interval Hours", form.syncIntervalHours, "6", keyboardType = KeyboardType.Number, error = validateInt(form.syncIntervalHours, 1, 48), onValueCommitted = { saveFormIfValid() }) { form = form.copy(syncIntervalHours = it.filter(Char::isDigit)) }
+            SettingField("Retention Days", form.retentionDays, "3", keyboardType = KeyboardType.Number, error = validateInt(form.retentionDays, 1, 30), onValueCommitted = { saveFormIfValid() }) { form = form.copy(retentionDays = it.filter(Char::isDigit)) }
+            SettingField("Usage Top Packages", form.usageStatsTopPackages, "8", keyboardType = KeyboardType.Number, error = validateInt(form.usageStatsTopPackages, 1, 50), onValueCommitted = { saveFormIfValid() }) { form = form.copy(usageStatsTopPackages = it.filter(Char::isDigit)) }
+            SettingField("Sleep Timeline Start Hour", form.sleepTimelineStartHour, "4", keyboardType = KeyboardType.Number, error = validateInt(form.sleepTimelineStartHour, 0, 23), onValueCommitted = { saveFormIfValid() }) { form = form.copy(sleepTimelineStartHour = it.filter(Char::isDigit)) }
             Text(
                 text = "控制睡眠卡 24 小时时轴的起点。默认 4 表示按逻辑日 04:00 → 次日 04:00 展示。",
                 style = MaterialTheme.typography.bodySmall,
@@ -3565,22 +3596,6 @@ private fun SettingsScreen(
         }
 
         // ── Save ──
-        val hasValidationErrors = listOf(
-            form.readwisePageSize to (1 to 1000),
-            form.readwiseWindowDays to (1 to 90),
-            form.maimemoTodayLimit to (1 to 500),
-            form.maimemoRecordLimit to (1 to 500),
-            form.maimemoFocusLimit to (1 to 50),
-            form.maimemoEnrichLimit to (1 to 50),
-            form.maimemoWindowDays to (1 to 90),
-            form.openAiTimeoutSeconds to (5 to 600),
-            form.syncIntervalHours to (1 to 48),
-            form.retentionDays to (1 to 30),
-            form.usageStatsTopPackages to (1 to 50),
-            form.sleepTimelineStartHour to (0 to 23),
-        ).any { (value, range) -> validateInt(value, range.first, range.second) != null } ||
-            validateDate(form.semesterStartDate) != null
-
         PrimaryAction(
             label = "保存配置",
             enabled = currentSettings != uiState.settings && !hasValidationErrors,

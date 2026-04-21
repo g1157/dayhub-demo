@@ -27,8 +27,13 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -286,13 +291,22 @@ internal fun SettingField(
     minLines: Int = 1,
     keyboardType: KeyboardType = KeyboardType.Text,
     error: String? = null,
+    onValueCommitted: (() -> Unit)? = null,
     onValueChange: (String) -> Unit,
 ) {
+    var hadFocus by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = modifier.fillMaxWidth()) {
         OutlinedTextField(
             value = value,
             onValueChange = onValueChange,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .onFocusChanged { focusState ->
+                    if (hadFocus && !focusState.isFocused) {
+                        onValueCommitted?.invoke()
+                    }
+                    hadFocus = focusState.isFocused
+                },
             label = { Text(label) },
             singleLine = singleLine,
             minLines = minLines,
@@ -468,6 +482,25 @@ internal data class SettingsForm(
             )
         }
     }
+}
+
+internal fun SettingsForm.hasValidationErrors(): Boolean {
+    return listOf(
+        readwisePageSize to (1 to 1000),
+        readwiseWindowDays to (1 to 90),
+        maimemoTodayLimit to (1 to 500),
+        maimemoRecordLimit to (1 to 500),
+        maimemoFocusLimit to (1 to 50),
+        maimemoEnrichLimit to (1 to 50),
+        maimemoWindowDays to (1 to 90),
+        openAiTimeoutSeconds to (5 to 600),
+        syncIntervalHours to (1 to 48),
+        retentionDays to (1 to 30),
+        usageStatsTopPackages to (1 to 50),
+        sleepTimelineStartHour to (0 to 23),
+    ).any { (value, range) ->
+        validateInt(value, range.first, range.second) != null
+    } || validateDate(semesterStartDate) != null
 }
 
 internal fun formatTimestamp(epochMs: Long): String {
